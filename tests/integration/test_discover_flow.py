@@ -19,13 +19,13 @@ from db.repositories.messages import add_message, get_message, list_messages, re
 from db.repositories.users import claim_user
 from domain.discovery import RequestDraft, merge_draft
 from models.model_router import CallContext, ModelRouter
-from orchestration.discovery_turn import (
+from orchestration.events import ChatEvent
+from orchestration.flows.discover import (
     MAX_QUERIES,
     discovery_queries,
-    run_discover_turn,
-    run_suggest_turn,
+    run,
+    run_follow_up,
 )
-from orchestration.events import ChatEvent
 from orchestration.orchestrator import ChatDeps, stream_reply
 from orchestration.state_manager import ChatTurn, FollowUp, answer_questionnaire, prepare_message
 from service.tavily.search import SearchHit
@@ -39,9 +39,9 @@ ENV = {
     "DB_NAME": "n",
     "OPENROUTER_API_KEY": "k",
     "TAVILY_API_KEY": "k",
-    "PLANNER_MODELS": MODEL,
-    "CHAT_MODELS": MODEL,
-    "CLASSIFIER_MODELS": MODEL,
+    "GUARD_MODEL": MODEL,
+    "ORCHESTRATOR_MODEL": MODEL,
+    "CHAT_MODEL": MODEL,
     "DAILY_LLM_CEILING_NEW_TRIPS": "10",
     "DAILY_LLM_CEILING_CHAT": "20",
     "DAILY_TAVILY_CEILING": "10",
@@ -78,7 +78,9 @@ class Rig:
         self.search = search
         router = ModelRouter(
             llm=self.provider,
-            models={p: [MODEL] for p in ("classify", "discover", "suggest", "repair")},  # type: ignore[misc]
+            models={
+                p: [MODEL] for p in ("orchestrate", "trip_draft", "suggest_destinations", "repair")
+            },  # type: ignore[misc]
             sink=FakeSink(),
             reset_hour_utc=0,
             now=lambda: NOW,
@@ -119,7 +121,7 @@ def ctx(turn: ChatTurn) -> CallContext:
 
 # Run the turn the router starts with discover
 def discover(rig: Rig, turn: ChatTurn) -> list[ChatEvent]:
-    return list(run_discover_turn(turn, rig.deps, ctx(turn)))
+    return list(run(turn, rig.deps, ctx(turn)))
 
 
 # Open a card, then run the turn the card's suggest button starts
@@ -133,7 +135,7 @@ def suggest(
     card = add_message(db_conn, conversation.id, "assistant", "", "discover", CARD)
     turn = turn_for(db_conn, conversation, content, FollowUp(card.id, "discover"))
     turn = dataclasses.replace(turn, default_origin=default_origin)
-    return list(run_suggest_turn(turn, rig.deps, ctx(turn)))
+    return list(run_follow_up(turn, rig.deps, ctx(turn)))
 
 
 def assistant_messages(db_conn, conversation) -> list[Any]:
@@ -438,7 +440,7 @@ def test_closing_the_stream_after_the_first_token_saves_the_text_so_far(
     rig = Rig(db_pool, [suggest_answer(reply, card("Krabi", "TH", [1]))], FakeSearch(default=HITS))
     card_row = add_message(db_conn, conversation.id, "assistant", "", "discover", CARD)
     turn = turn_for(db_conn, conversation, "Ideas", FollowUp(card_row.id, "discover"))
-    events = run_suggest_turn(turn, rig.deps, ctx(turn))
+    events = run_follow_up(turn, rig.deps, ctx(turn))
     first = next(events)
     events.close()
     last = recent_messages(db_conn, conversation.id, 1)[-1]

@@ -82,7 +82,7 @@ def answer(price_factor: Decimal = Decimal(1), plan: Plan = FIXTURE) -> str:
 def make_router(provider: FakeProvider) -> ModelRouter:
     return ModelRouter(
         llm=provider,
-        models={"generate": [MODEL], "repair": [MODEL]},
+        models={"generate_plan": [MODEL], "repair": [MODEL]},
         sink=FakeSink(),
         reset_hour_utc=0,
         now=lambda: datetime(2026, 11, 17, 15, 0, tzinfo=UTC),

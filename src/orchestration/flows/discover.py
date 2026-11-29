@@ -1,7 +1,7 @@
 """Help a visitor who does not know where to go: a questionnaire card, then destination suggestions.
 
-The router picks ``discover`` once; the card's answers come back through PATCH, and the visitor asks
-for suggestions with ``POST /chat`` and the card's id, which skips the router."""
+The orchestrator picks ``discover`` once; the card's answers come back through PATCH, and the visitor asks
+for suggestions with ``POST /chat`` and the card's id, which skips the orchestrator."""
 
 from __future__ import annotations
 
@@ -10,17 +10,17 @@ import logging
 from collections.abc import Iterator, Mapping
 from typing import TYPE_CHECKING, Any
 
-from agents.create_trip_agent import CreateTripAgent, drop_past_dates
-from agents.discover_suggest_agent import DiscoverSuggestAgent
+from agents.destination_suggest_agent import DestinationSuggestAgent
+from agents.trip_draft_agent import TripDraftAgent, drop_past_dates
 from core.exceptions import Conflict, InvalidLLMOutput, LLMUnavailable, ResearchFailed
 from db.repositories import conversations, messages, research
 from db.repositories.research import SourceInput
 from domain.discovery import RequestDraft, TripFormExtract, merge_draft
 from domain.questionnaire import first_missing_step, questionnaire_metadata
-from domain.trip_request import Language, today_in_vietnam
+from domain.trip_request import VIETNAMESE_LETTER, Language, today_in_vietnam
 from models.model_router import CallContext
 from orchestration.events import ChatEvent, metadata_event, token_events
-from orchestration.handlers import VIETNAMESE_LETTER, conversation_text, sources_text
+from orchestration.prompt_text import conversation_text, sources_text
 from orchestration.state_manager import HISTORY_MESSAGES
 from research.queries import STYLES_VI
 from service.tavily.search import SearchHit
@@ -65,10 +65,10 @@ def discovery_queries(draft: RequestDraft, language: Language) -> tuple[str, ...
     return tuple(dict.fromkeys(" ".join(q.split()) for q in raw))
 
 
-# The router picked discover: read the message into the draft, then suggest when the draft answers
+# The orchestrator picked discover: read the message into the draft, then suggest when the draft answers
 # every question or a card is already open (the visitor typed instead of pressing it); else save a
 # questionnaire card that starts at the first unanswered question
-def run_discover_turn(turn: ChatTurn, deps: ChatDeps, call_ctx: CallContext) -> Iterator[ChatEvent]:
+def run(turn: ChatTurn, deps: ChatDeps, call_ctx: CallContext) -> Iterator[ChatEvent]:
     with deps.pool.connection() as conn:
         conversation = conversations.get_conversation(conn, turn.conversation_id)
         recent = messages.recent_messages(conn, turn.conversation_id, HISTORY_MESSAGES + 1)
@@ -78,7 +78,7 @@ def run_discover_turn(turn: ChatTurn, deps: ChatDeps, call_ctx: CallContext) -> 
     # A model that fails leaves the draft as it was; the card still opens
     today = today_in_vietnam(deps.now())
     try:
-        extract = CreateTripAgent(deps.router).run(
+        extract = TripDraftAgent(deps.router).run(
             known, today, conversation_text(history), turn.message.content, call_ctx
         )
     except (InvalidLLMOutput, LLMUnavailable) as exc:
@@ -106,7 +106,7 @@ def run_discover_turn(turn: ChatTurn, deps: ChatDeps, call_ctx: CallContext) -> 
 
 
 # The visitor pressed suggest on the card (prepare_message closed it): suggest from the draft as it is
-def run_suggest_turn(turn: ChatTurn, deps: ChatDeps, call_ctx: CallContext) -> Iterator[ChatEvent]:
+def run_follow_up(turn: ChatTurn, deps: ChatDeps, call_ctx: CallContext) -> Iterator[ChatEvent]:
     with deps.pool.connection() as conn:
         draft = conversations.get_conversation(conn, turn.conversation_id).request_draft or {}
     yield from _suggest(turn, deps, call_ctx, draft)
@@ -142,7 +142,7 @@ def _suggest(
             kind="chat",
             items=[SourceInput(h.title, h.url, h.content) for h in hits],
         )
-    result = DiscoverSuggestAgent(deps.router).run(
+    result = DestinationSuggestAgent(deps.router).run(
         seen,
         today_in_vietnam(deps.now()),
         conversation_text(history),

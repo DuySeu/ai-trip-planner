@@ -5,8 +5,8 @@ from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from typing import Any
 
-from agents.create_trip_agent import CreateTripAgent, drop_past_dates
-from agents.discover_suggest_agent import DiscoverSuggestAgent
+from agents.destination_suggest_agent import DestinationSuggestAgent
+from agents.trip_draft_agent import TripDraftAgent, drop_past_dates
 from core.constants import ModelId
 from domain.discovery import (
     MAX_CARDS,
@@ -29,7 +29,7 @@ def make_router(provider: FakeProvider) -> tuple[ModelRouter, FakeSink]:
     sink = FakeSink()
     router = ModelRouter(
         llm=provider,
-        models={"discover": [MODEL], "suggest": [MODEL], "repair": [MODEL]},
+        models={"trip_draft": [MODEL], "suggest_destinations": [MODEL], "repair": [MODEL]},
         sink=sink,
         reset_hour_utc=0,
         now=lambda: datetime(2026, 11, 17, 15, 0, tzinfo=UTC),
@@ -54,7 +54,7 @@ def suggest_answer(*cards: dict[str, Any]) -> str:
 
 def suggest(provider: FakeProvider, known: frozenset[int] = frozenset({1})) -> SuggestionsReply:
     router, _ = make_router(provider)
-    return DiscoverSuggestAgent(router).run(
+    return DestinationSuggestAgent(router).run(
         DRAFT, TODAY, CONVERSATION, SOURCES, known, "where to go?", CTX
     )
 
@@ -63,10 +63,10 @@ def user_content(provider: FakeProvider, call: int = 0) -> str:
     return provider.calls[call][0][0]["content"]
 
 
-def test_create_trip_prompt_holds_today_draft_conversation_and_request_in_order():
+def test_trip_draft_prompt_holds_today_draft_conversation_and_request_in_order():
     provider = FakeProvider(["{}"])
     router, _ = make_router(provider)
-    CreateTripAgent(router).run(DRAFT, TODAY, CONVERSATION, "somewhere warm", CTX)
+    TripDraftAgent(router).run(DRAFT, TODAY, CONVERSATION, "somewhere warm", CTX)
     content = user_content(provider)
     assert "<today>2026-11-17</today>" in content
     assert f"<draft>\n{json.dumps(DRAFT)}\n</draft>" in content
@@ -76,22 +76,22 @@ def test_create_trip_prompt_holds_today_draft_conversation_and_request_in_order(
     assert content.index("<draft>") < content.index("<conversation>") < content.index("<request>")
 
 
-def test_create_trip_prompt_leaves_out_an_empty_conversation():
+def test_trip_draft_prompt_leaves_out_an_empty_conversation():
     provider = FakeProvider(["{}"])
     router, _ = make_router(provider)
-    CreateTripAgent(router).run(DRAFT, TODAY, "", "somewhere warm", CTX)
+    TripDraftAgent(router).run(DRAFT, TODAY, "", "somewhere warm", CTX)
     assert "<conversation>" not in user_content(provider)
 
 
 def test_suggest_agent_makes_one_suggest_call_and_returns_the_cards():
     provider = FakeProvider([suggest_answer(card("Krabi", "TH", [1]))])
     router, sink = make_router(provider)
-    result = DiscoverSuggestAgent(router).run(
+    result = DestinationSuggestAgent(router).run(
         DRAFT, TODAY, CONVERSATION, SOURCES, frozenset({1}), "where to go?", CTX
     )
     assert [(c.name, c.source_ids) for c in result.cards] == [("Krabi", (1,))]
     assert len(provider.calls) == 1
-    assert [r.purpose for r in sink.logs] == ["suggest"]
+    assert [r.purpose for r in sink.logs] == ["suggest_destinations"]
 
 
 def test_suggest_prompt_holds_the_sources_block_and_the_draft_json():
@@ -108,7 +108,7 @@ def test_suggest_prompt_holds_the_sources_block_and_the_draft_json():
 def test_suggest_prompt_says_none_when_there_are_no_sources():
     provider = FakeProvider([suggest_answer(card("Krabi", "TH"))])
     router, _ = make_router(provider)
-    DiscoverSuggestAgent(router).run(DRAFT, TODAY, "", "", frozenset(), "where to go?", CTX)
+    DestinationSuggestAgent(router).run(DRAFT, TODAY, "", "", frozenset(), "where to go?", CTX)
     content = user_content(provider)
     assert "<sources>\nnone\n</sources>" in content
     assert "<conversation>" not in content
@@ -137,33 +137,33 @@ def test_suggest_agent_repairs_once_when_no_usable_card_is_left():
         [suggest_answer(card("Atlantis", "ZZ")), suggest_answer(card("Krabi", "TH"))]
     )
     router, sink = make_router(provider)
-    result = DiscoverSuggestAgent(router).run(
+    result = DestinationSuggestAgent(router).run(
         DRAFT, TODAY, CONVERSATION, SOURCES, frozenset({1}), "where to go?", CTX
     )
     assert [c.name for c in result.cards] == ["Krabi"]
     assert len(provider.calls) == 2
-    assert [r.purpose for r in sink.logs] == ["suggest", "repair"]
+    assert [r.purpose for r in sink.logs] == ["suggest_destinations", "repair"]
     assert "country_code" in provider.calls[1][0][2]["content"]
 
 
-def test_create_trip_agent_makes_one_discover_call_and_returns_the_extract():
+def test_trip_draft_agent_makes_one_call_and_returns_the_extract():
     answer = json.dumps({"destination_name": "Hải Phòng", "length_days": 3, "origin": "Hà Nội"})
     provider = FakeProvider([answer])
     router, sink = make_router(provider)
-    result = CreateTripAgent(router).run(DRAFT, TODAY, CONVERSATION, "tạo plan trip", CTX)
+    result = TripDraftAgent(router).run(DRAFT, TODAY, CONVERSATION, "tạo plan trip", CTX)
     assert result == TripFormExtract(destination_name="Hải Phòng", length_days=3, origin="Hà Nội")
     assert len(provider.calls) == 1
-    assert [r.purpose for r in sink.logs] == ["discover"]
+    assert [r.purpose for r in sink.logs] == ["trip_draft"]
     content = user_content(provider)
     assert "<today>2026-11-17</today>" in content
     assert CONVERSATION in content
     assert "<request>\ntạo plan trip\n</request>" in content
 
 
-def test_create_trip_prompt_hides_destination_and_shows_destination_name():
+def test_trip_draft_prompt_hides_destination_and_shows_destination_name():
     provider = FakeProvider(["{}"])
     router, _ = make_router(provider)
-    CreateTripAgent(router).run(DRAFT, TODAY, CONVERSATION, "plan a trip", CTX)
+    TripDraftAgent(router).run(DRAFT, TODAY, CONVERSATION, "plan a trip", CTX)
     system = provider.calls[0][1]
     assert '"destination_name"' in system
     assert '"destination"' not in system

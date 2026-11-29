@@ -40,8 +40,27 @@ def test_build_router_allows_only_the_providers_catalog_as_chat_choices():
     settings = load_settings({**MIN_ENV, "LLM_PROVIDER": "bedrock"})
     # The pool is only used when a call is logged, which models_for never does
     router = build_router(settings, pool=None, now=datetime.now)  # type: ignore[arg-type]
-    assert router.models_for("answer", ModelId.CLAUDE_3_HAIKU) == [
+    assert router.models_for("normal_answer", ModelId.CLAUDE_3_HAIKU) == [
         ModelId.CLAUDE_3_HAIKU,
         "a/b:free",
     ]
-    assert router.models_for("answer", "gpt-x") == ["a/b:free"]
+    assert router.models_for("normal_answer", "gpt-x") == ["a/b:free"]
+
+
+def test_build_router_gives_each_role_its_own_model():
+    # Bedrock sends any id, so the made-up ids of MIN_ENV are kept
+    settings = load_settings({**MIN_ENV, "LLM_PROVIDER": "bedrock"})
+    router = build_router(settings, pool=None, now=datetime.now)  # type: ignore[arg-type]
+    assert router.models_for("guard") == ["g/one:free"]
+    assert router.models_for("orchestrate") == ["o/one:free"]
+    assert router.models_for("generate_plan") == router.models_for("normal_answer") == ["a/b:free"]
+
+
+def test_chosen_model_goes_first_for_plan_edits_too():
+    settings = load_settings({**MIN_ENV, "LLM_PROVIDER": "bedrock"})
+    router = build_router(settings, pool=None, now=datetime.now)  # type: ignore[arg-type]
+    assert router.models_for("edit_plan", ModelId.CLAUDE_3_HAIKU) == [
+        ModelId.CLAUDE_3_HAIKU,
+        "a/b:free",
+    ]
+    assert router.models_for("orchestrate", ModelId.CLAUDE_3_HAIKU) == ["o/one:free"]

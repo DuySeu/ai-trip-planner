@@ -54,13 +54,11 @@ def test_openai_and_unknown_providers_have_an_empty_catalog():
     assert chat_models_for("nope") == {}
 
 
-def test_default_is_first_chat_models_id_in_the_catalog():
-    assert default_chat_model("openrouter", ["x/not-there:free", ModelId.PARTICLE_1]) == (
-        ModelId.PARTICLE_1
-    )
+def test_default_is_the_chat_model_when_the_catalog_has_it():
+    assert default_chat_model("openrouter", ModelId.PARTICLE_1) == ModelId.PARTICLE_1
 
 
 def test_default_falls_back_to_first_catalog_id_then_none():
     first = next(iter(chat_models_for("openrouter")))
-    assert default_chat_model("openrouter", ["x/not-there:free"]) == first
-    assert default_chat_model("openai", ["gpt-x"]) is None
+    assert default_chat_model("openrouter", "x/not-there:free") == first
+    assert default_chat_model("openai", "gpt-x") is None

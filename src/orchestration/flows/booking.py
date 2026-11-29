@@ -1,29 +1,28 @@
 """A hotel or ticket search needs dates: search when they are known, else save a card asking for them.
 
 The card is a ``booking_search`` message with status ``need_dates``; the visitor's chosen dates come
-back through ``POST /chat`` with the card's id and skip the router. Results go out as one
+back through ``POST /chat`` with the card's id and skip the orchestrator. Results go out as one
 ``metadata`` event and are saved in the message's metadata, so they come back on reload."""
 
 from __future__ import annotations
 
 import logging
-import unicodedata
 from collections.abc import Iterator, Mapping
 from typing import TYPE_CHECKING, Any
 
-from agents.flight_options_agent import FlightOptionsAgent
-from agents.hotel_options_agent import HotelOptionsAgent
+from agents.booking_agent import BookingAgent
 from core.exceptions import ResearchFailed
 from db.repositories import conversations, messages, research
 from db.repositories.research import SourceInput, SourceRow
 from domain.booking import BookingDates, BookingKind, dates_errors, dates_from, dates_in_text
+from domain.booking_links import flight_links, fold_place, hotel_links
 from domain.discovery import RequestDraft, merge_draft
 from domain.flights import flight_cards_out
 from domain.hotels import hotel_cards_out
 from domain.trip_request import today_in_vietnam
 from models.model_router import CallContext
 from orchestration.events import ChatEvent, metadata_event, token_events
-from orchestration.handlers import build_prompt, localized, sources_text
+from orchestration.prompt_text import build_prompt, localized, sources_text
 from orchestration.state_manager import ChatContext
 
 if TYPE_CHECKING:
@@ -46,7 +45,7 @@ SEARCH_TASK: dict[BookingKind, Any] = {"hotel": "accommodation", "flight": "tran
 # save a need_dates card and send it in one metadata event. Dates from the message go in the draft
 # when it has none. A ticket search always has a known origin: the open trip's, else the draft's,
 # else the visitor's current city (or Hà Nội)
-def run_booking_turn(
+def run(
     data: ChatContext,
     turn: ChatTurn,
     deps: ChatDeps,
@@ -67,12 +66,12 @@ def run_booking_turn(
     if learned:
         with deps.pool.connection() as conn:
             conversations.save_draft(conn, turn.conversation_id, {**draft, **learned})
-    yield from _search(data, turn, deps, call_ctx, kind, query, dates, origin)
+    yield from _search(data, turn, deps, call_ctx, kind, query, dates, origin, draft)
 
 
 # The visitor chose dates on a card (checked and closed by prepare_message): keep the dates (and
 # origin) in the draft when it has none, then run the search the card was waiting for
-def run_booking_follow_up(
+def run_follow_up(
     data: ChatContext, turn: ChatTurn, deps: ChatDeps, call_ctx: CallContext
 ) -> Iterator[ChatEvent]:
     follow_up = turn.follow_up
@@ -89,12 +88,13 @@ def run_booking_follow_up(
         if learned:
             conversations.save_draft(conn, turn.conversation_id, {**draft, **learned})
     origin = follow_up.origin or _known_origin(data, turn, draft)
-    yield from _search(data, turn, deps, call_ctx, kind, meta["query"], dates, origin)
+    yield from _search(data, turn, deps, call_ctx, kind, meta["query"], dates, origin, draft)
 
 
 # Search the booking or ticket sites with the month, ask the model once with the dates, stream the
-# reply, then send the cards; the message is saved when the stream ends, fails or is closed, with
-# the cards only when the reply was sent whole
+# reply, then send the cards and the links to booking sites for these dates (each hotel card has
+# its own); the message is saved when the stream ends, fails or is closed, with the cards and links
+# only when the reply was sent whole
 def _search(
     data: ChatContext,
     turn: ChatTurn,
@@ -104,6 +104,7 @@ def _search(
     query: str,
     dates: BookingDates,
     origin: str,
+    draft: Mapping[str, Any],
 ) -> Iterator[ChatEvent]:
     if kind == "hotel":
         assert dates.check_in is not None and dates.check_out is not None
@@ -142,23 +143,55 @@ def _search(
         data, f"{turn.message.content}\n({when})", search_results=sources_text(saved)
     )
     urls = {s.id: s.url for s in saved if s.url}
+    # The open trip's or the draft's place and travellers fill the links when the model names none
+    known_place = (
+        data.request.destination.name
+        if data.request
+        else str((draft.get("destination") or {}).get("name") or "")
+    )
+    adults = (
+        data.request.travelers
+        if data.request
+        else int(draft.get("travelers") or (2 if kind == "hotel" else 1))
+    )
+    links: list[dict[str, str]] = []
     if kind == "hotel":
-        hotel = HotelOptionsAgent(deps.router).run(content, call_ctx)
-        reply, written, cards = hotel.reply, len(hotel.cards), hotel_cards_out(hotel.cards, urls)
+        hotel = BookingAgent(deps.router).hotels(content, call_ctx)
+        reply, written = hotel.reply, len(hotel.cards)
+        place = hotel.place.strip() or known_place
+        cards = [
+            {
+                **card,
+                "links": hotel_links(", ".join(filter(None, (card["name"], place))), dates, adults),
+            }
+            for card in hotel_cards_out(hotel.cards, urls)
+        ]
+        if place:
+            links = hotel_links(place, dates, adults)
     else:
-        flight = FlightOptionsAgent(deps.router).run(content, call_ctx)
+        flight = BookingAgent(deps.router).flights(content, call_ctx)
         reply, written = flight.reply, len(flight.cards)
         cards = flight_cards_out(flight.cards, urls)
         # An origin the visitor named in the message beats the known one, so it goes in the draft.
         # The model may echo the known origin in another spelling, so code checks the message
         named = (flight.origin or "").strip()
-        if named and _fold(named) != _fold(origin) and _fold(named) in _fold(turn.message.content):
+        is_said = (
+            bool(named)
+            and fold_place(named) != fold_place(origin)
+            and fold_place(named) in fold_place(turn.message.content)
+        )
+        if is_said:
             with deps.pool.connection() as conn:
-                draft = conversations.get_conversation(conn, turn.conversation_id).request_draft
+                saved_draft = conversations.get_conversation(
+                    conn, turn.conversation_id
+                ).request_draft
                 learned = RequestDraft(origin=named)
                 conversations.save_draft(
-                    conn, turn.conversation_id, merge_draft(draft or {}, learned)
+                    conn, turn.conversation_id, merge_draft(saved_draft or {}, learned)
                 )
+        destination = (flight.destination or "").strip() or known_place
+        if destination:
+            links = flight_links(named if is_said else origin, destination, dates, adults)
     logger.info(
         "%s options: %d results, model wrote %d cards, %d kept",
         kind,
@@ -173,6 +206,7 @@ def _search(
         "query": query,
         "dates": shown,
         "cards": [],
+        "links": [],
     }
     spoken: list[str] = []
     try:
@@ -180,6 +214,7 @@ def _search(
             spoken.append(event.data["text"])
             yield event
         metadata["cards"] = cards
+        metadata["links"] = links
         yield metadata_event(None, metadata)
     finally:
         if spoken:
@@ -215,12 +250,6 @@ def _learned_dates(
     if end is not None:
         learned["end_date"] = end.isoformat()
     return learned
-
-
-# Text for matching place names: NFC, no accents (đ as d), lower case, single spaces
-def _fold(text: str) -> str:
-    plain = unicodedata.normalize("NFKD", text.replace("đ", "d").replace("Đ", "D"))
-    return " ".join("".join(c for c in plain if not unicodedata.combining(c)).casefold().split())
 
 
 # Save the card asking for dates, then send its question and the card with its id

@@ -8,7 +8,7 @@ from db.repositories.llm_calls import LlmCallRecord, count_today
 
 def test_log_call_persists_outcome(db_pool, db_conn):
     record = LlmCallRecord(
-        purpose="generate",
+        purpose="generate_plan",
         model_id="vendor/model:free",
         outcome="rate_limited",
         input_tokens=120,
@@ -21,7 +21,7 @@ def test_log_call_persists_outcome(db_pool, db_conn):
         "SELECT purpose, model_id, outcome, input_tokens, output_tokens, latency_ms, error "
         "FROM llm_calls"
     ).fetchall()
-    assert row == [("generate", "vendor/model:free", "rate_limited", 120, 0, 850, "429")]
+    assert row == [("generate_plan", "vendor/model:free", "rate_limited", 120, 0, 850, "429")]
     assert count_today(db_conn) == 1
 
 

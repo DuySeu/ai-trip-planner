@@ -15,7 +15,7 @@ def test_models_lists_the_providers_catalog_and_default(db_pool):
     assert {"id": ModelId.LING_3_2_FLASH, "label": "inclusionAI: Ling 3.2 Flash (free)"} in data[
         "models"
     ]
-    assert data["default_model"] == default_chat_model("openrouter", settings.chat_models)
+    assert data["default_model"] == default_chat_model("openrouter", settings.chat_model)
 
 
 def test_models_under_openai_is_empty(db_pool):

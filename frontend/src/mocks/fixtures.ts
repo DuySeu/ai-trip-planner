@@ -1,4 +1,5 @@
 import type {
+  BookingLink,
   Category,
   CurrentLocation,
   FlightCard,
@@ -57,6 +58,16 @@ export const HOTEL_CARDS: HotelCard[] = [
     highlights: ["Outdoor pool", "Near Vincom"],
     source_id: 101,
     url: "https://www.booking.com/hotel/vn/mercure-hai-phong.html",
+    links: [
+      {
+        site: "Booking.com",
+        url: "https://www.booking.com/searchresults.html?ss=Mercure%20Hai%20Phong%2C%20H%E1%BA%A3i%20Ph%C3%B2ng&checkin=2026-12-20&checkout=2026-12-22&group_adults=2&no_rooms=1&group_children=0&selected_currency=VND",
+      },
+      {
+        site: "Agoda",
+        url: "https://www.agoda.com/search?textToSearch=Mercure%20Hai%20Phong%2C%20H%E1%BA%A3i%20Ph%C3%B2ng&checkIn=2026-12-20&checkOut=2026-12-22&los=2&rooms=1&adults=2&children=0",
+      },
+    ],
   },
   {
     name: "The Light Hotel",
@@ -68,6 +79,25 @@ export const HOTEL_CARDS: HotelCard[] = [
     source_id: 102,
     url: "https://www.agoda.com/the-light-hotel/hotel/haiphong-vn.html",
   },
+];
+
+export const HOTEL_SEARCH_LINKS: BookingLink[] = [
+  {
+    site: "Booking.com",
+    url: "https://www.booking.com/searchresults.html?ss=H%E1%BA%A3i%20Ph%C3%B2ng&checkin=2026-12-20&checkout=2026-12-22&group_adults=2&no_rooms=1&group_children=0&selected_currency=VND",
+  },
+  {
+    site: "Agoda",
+    url: "https://www.agoda.com/search?textToSearch=H%E1%BA%A3i%20Ph%C3%B2ng&checkIn=2026-12-20&checkOut=2026-12-22&los=2&rooms=1&adults=2&children=0",
+  },
+];
+
+export const FLIGHT_SEARCH_LINKS: BookingLink[] = [
+  {
+    site: "Google Flights",
+    url: "https://www.google.com/travel/flights?q=Flights%20to%20%C4%90%C3%A0%20N%E1%BA%B5ng%20from%20H%C3%A0%20N%E1%BB%99i%20on%202026-12-20%20oneway&curr=VND",
+  },
+  { site: "Skyscanner", url: "https://www.skyscanner.com.vn/transport/flights/han/dad/261220/?adultsv2=1" },
 ];
 
 export const FLIGHT_CARDS: FlightCard[] = [

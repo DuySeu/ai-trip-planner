@@ -6,7 +6,7 @@ import { useCurrentLocation } from "../api/location.ts";
 import { formatMoney } from "../format/money.ts";
 import { errorKey } from "../i18n/errorKey.ts";
 import { type MessageKey, type Translate, useLanguage, useT } from "../i18n/LanguageProvider.tsx";
-import { BANNER, BUTTON, CARD, FIELD, INPUT, LABEL, TEXTAREA, TITLE } from "../styles/recipes.ts";
+import { BANNER, BUTTON, CARD, CHECKBOX_CHIP, CHIP, FIELD, INPUT, LABEL, TEXTAREA, TITLE } from "../styles/recipes.ts";
 
 // The button ids of each step, as the server knows them (src/domain/questionnaire.py OPTIONS)
 const STYLES = ["relax", "adventure", "culture", "food", "nature", "nightlife", "shopping"] as const;
@@ -30,10 +30,7 @@ const TYPED: Record<number, { field: string; type: "number" | "text" | "date"; l
   4: { field: "origin", type: "text", label: "questionnaire.other4" },
   5: { field: "start_date", type: "date", label: "questionnaire.other5" },
 };
-const CHIP =
-  "group inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-full border border-input bg-card px-4 text-sm font-medium select-none hover:border-primary disabled:cursor-not-allowed disabled:opacity-50";
 const CHIP_ON = "border-primary bg-accent text-accent-foreground";
-const CHECKBOX_CHIP = `${CHIP} has-checked:border-primary has-checked:bg-accent has-checked:text-accent-foreground has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring`;
 
 interface Props {
   conversationId: string;

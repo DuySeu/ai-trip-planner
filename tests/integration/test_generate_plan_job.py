@@ -38,9 +38,9 @@ ENV = {
     "DB_NAME": "n",
     "OPENROUTER_API_KEY": "k",
     "TAVILY_API_KEY": "k",
-    "PLANNER_MODELS": MODEL,
-    "CHAT_MODELS": MODEL,
-    "CLASSIFIER_MODELS": MODEL,
+    "GUARD_MODEL": MODEL,
+    "ORCHESTRATOR_MODEL": MODEL,
+    "CHAT_MODEL": MODEL,
     "DAILY_LLM_CEILING_NEW_TRIPS": "10",
     "DAILY_LLM_CEILING_CHAT": "20",
     "DAILY_TAVILY_CEILING": "10",
@@ -71,7 +71,7 @@ def make_rig(
     sink = FakeSink()
     router = ModelRouter(
         llm=provider,
-        models={"generate": [MODEL], "repair": [MODEL]},
+        models={"generate_plan": [MODEL], "repair": [MODEL]},
         sink=sink,
         reset_hour_utc=0,
         now=lambda: NOW,

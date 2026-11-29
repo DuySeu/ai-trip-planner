@@ -38,7 +38,7 @@ def make_router(
     sink = FakeSink()
     router = ModelRouter(
         llm=provider,
-        models={"classify": list(models)},
+        models={"orchestrate": list(models)},
         sink=sink,
         reset_hour_utc=0,
         now=lambda: datetime(2026, 11, 25, 15, 0, tzinfo=UTC),
@@ -55,10 +55,10 @@ def test_route_falls_back_then_repairs_and_reports_the_model_that_answered():
     assert decision.status == "routed" and decision.steps[0].agent == "advice"
     assert (decision.meta.model_id, decision.meta.attempts) == (MODEL_B, 2)
     assert [(r.purpose, r.model_id, r.outcome) for r in sink.logs] == [
-        ("classify", MODEL_A, "provider_error"),
-        ("classify", MODEL_B, "ok"),
-        ("classify", MODEL_A, "provider_error"),
-        ("classify", MODEL_B, "ok"),
+        ("orchestrate", MODEL_A, "provider_error"),
+        ("orchestrate", MODEL_B, "ok"),
+        ("orchestrate", MODEL_A, "provider_error"),
+        ("orchestrate", MODEL_B, "ok"),
     ]
 
 

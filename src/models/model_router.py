@@ -19,7 +19,18 @@ from db.repositories.llm_calls import LlmCallRecord
 from models.llm_factory import Embedder, LLMProvider, LLMResponse, ProviderCallError
 
 Purpose = Literal[
-    "generate", "repair", "classify", "edit", "answer", "discover", "suggest", "guard", "embed"
+    "orchestrate",
+    "guard",
+    "trip_draft",
+    "suggest_destinations",
+    "normal_answer",
+    "advice",
+    "hotel_options",
+    "flight_options",
+    "generate_plan",
+    "edit_plan",
+    "repair",
+    "embed",
 ]
 Outcome = Literal[
     "ok", "rate_limited", "quota_exhausted", "timeout", "provider_error", "invalid_output"
@@ -30,18 +41,32 @@ logger = logging.getLogger(__name__)
 MAX_ERROR_CHARS = 300
 # What each purpose does, for the log line of a call
 STEPS: Mapping[Purpose, str] = {
-    "classify": "pick the chat flow",
-    "answer": "write the chat reply",
-    "edit": "turn the request into a plan edit",
-    "discover": "read the chat for the trip draft",
-    "suggest": "suggest destinations",
+    "orchestrate": "pick the chat flow",
     "guard": "check the chat message is about travel",
-    "generate": "write the trip plan",
+    "trip_draft": "read the chat for the trip draft",
+    "suggest_destinations": "suggest destinations",
+    "normal_answer": "write the chat reply",
+    "advice": "write the chat reply from web sources",
+    "hotel_options": "write the hotel cards",
+    "flight_options": "write the ticket cards",
+    "generate_plan": "write the trip plan",
+    "edit_plan": "turn the request into a plan edit",
     "repair": "fix invalid JSON",
     "embed": "embed text for similarity",
 }
-# The purposes fed by CHAT_MODELS, where a conversation's chosen model goes first
-CHAT_PURPOSES: frozenset[Purpose] = frozenset({"answer", "discover", "suggest"})
+# The purposes fed by CHAT_MODEL, where a conversation's chosen model goes first
+CHAT_PURPOSES: frozenset[Purpose] = frozenset(
+    {
+        "normal_answer",
+        "advice",
+        "trip_draft",
+        "suggest_destinations",
+        "hotel_options",
+        "flight_options",
+        "edit_plan",
+        "generate_plan",
+    }
+)
 
 
 # The LLM calls one job attempt may still make; the only mutable object here
@@ -64,7 +89,7 @@ class CallContext:
     conversation_id: UUID | None = None
     message_id: UUID | None = None
     budget: CallBudget | None = None
-    # The conversation's chosen chat model; None uses the CHAT_MODELS chain as configured
+    # The conversation's chosen chat model; None uses CHAT_MODEL
     chat_model: str | None = None
 
 

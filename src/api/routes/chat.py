@@ -28,7 +28,7 @@ from core.exceptions import Conflict, InvalidInput, LimitExceeded, NotFound
 from db.repositories import conversations, messages, users
 from domain.trip_request import today_in_vietnam
 from orchestration.events import to_sse
-from orchestration.guard_turn import GUARDRAIL_CONFIG
+from orchestration.guard import GUARDRAIL_CONFIG
 from orchestration.orchestrator import ChatDeps, stream_reply
 from orchestration.state_manager import ChatTurn, FollowUp, answer_questionnaire, prepare_message
 from research.cache import DbCache

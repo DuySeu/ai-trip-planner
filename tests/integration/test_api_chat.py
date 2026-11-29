@@ -23,7 +23,7 @@ from tests.fakes import FakeSearch
 from tests.fixtures.builders import DALAT_FIELDS, dalat_plan
 from tests.integration.test_api_foundation import ENV, make_app
 from tests.integration.test_chat_service import ANSWER, NOW, Rig, route
-from tests.integration.test_discovery_turn import card, suggest_answer
+from tests.integration.test_discover_flow import card, suggest_answer
 
 HITS = [SearchHit("Beach guide", "https://example.com/b", "Krabi is dry in December.")]
 
@@ -79,7 +79,7 @@ def parse_sse(body: str) -> list[tuple[str, dict[str, Any]]]:
 
 
 def test_chat_post_streams_sse_events_ending_with_done(db_pool, db_conn, conversation):
-    client, _ = chat_client(db_pool, [route("advice"), ANSWER])
+    client, _ = chat_client(db_pool, [route("normal_answer"), ANSWER])
     events = send(client, conversation.id, "  Is Da Lat cold in December?  ")
 
     assert events[-1] == ("done", {})
@@ -98,7 +98,9 @@ def test_chat_post_streams_sse_events_ending_with_done(db_pool, db_conn, convers
 def test_title_is_the_first_message_cut_to_80_chars_and_is_not_replaced(
     db_pool, db_conn, conversation
 ):
-    client, _ = chat_client(db_pool, [route("advice"), ANSWER, route("advice"), ANSWER])
+    client, _ = chat_client(
+        db_pool, [route("normal_answer"), ANSWER, route("normal_answer"), ANSWER]
+    )
     send(client, conversation.id, "x" * 200)
     send(client, conversation.id, "second message")
     assert conversations.get_conversation(db_conn, conversation.id).title == "x" * 80
@@ -290,14 +292,14 @@ def test_message_to_unknown_conversation_returns_404(db_pool):
 def test_streaming_does_not_hold_a_pooled_connection(migrated_db, db_conn, conversation):
     # With one connection in the pool, a route that kept its connection would starve the stream
     with open_pool(migrated_db, max_size=1) as pool:
-        client, _ = chat_client(pool, [route("advice"), ANSWER])
+        client, _ = chat_client(pool, [route("normal_answer"), ANSWER])
         events = send(client, conversation.id, "Is Da Lat cold?")
     assert events[-1] == ("done", {})
     assert messages.recent_messages(db_conn, conversation.id, 5)[-1].content == ANSWER
 
 
 def test_closing_the_stream_early_saves_the_text_sent_so_far(db_pool, db_conn, conversation):
-    _, rig = chat_client(db_pool, [route("advice"), ANSWER])
+    _, rig = chat_client(db_pool, [route("normal_answer"), ANSWER])
     with db_pool.connection() as conn:
         turn = prepare_message(conn, conversation.id, "Is Da Lat cold?", None, None)
 

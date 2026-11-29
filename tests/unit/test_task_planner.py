@@ -25,28 +25,33 @@ def step(agent: str, task: str = "hotels in Da Nang") -> RoutingStep:
     return RoutingStep(id="s1", agent=agent, task=task)
 
 
-def test_routed_step_gives_its_agent_and_task():
+def test_routed_step_gives_its_flow_and_task():
     got = plan_task(decision("routed", [step("hotel_search")]), MESSAGE)
-    assert got == Task(agent="hotel_search", picked="hotel_search", text="hotels in Da Nang")
+    assert got == Task(flow="hotel_search", picked="hotel_search", text="hotels in Da Nang")
 
 
-def test_agent_not_in_catalog_falls_back_to_advice():
+def test_flow_not_in_catalog_falls_back_to_normal_answer():
     got = plan_task(decision("routed", [step("weather")]), MESSAGE)
-    assert got == Task(agent="advice", picked="weather", text="hotels in Da Nang")
+    assert got == Task(flow="normal_answer", picked="weather", text="hotels in Da Nang")
 
 
-def test_fallback_without_steps_runs_advice_on_the_message():
+def test_web_lookup_is_no_longer_a_flow():
+    got = plan_task(decision("routed", [step("web_lookup", "festivals")]), MESSAGE)
+    assert got == Task(flow="normal_answer", picked="web_lookup", text="festivals")
+
+
+def test_fallback_without_steps_runs_normal_answer_on_the_message():
     got = plan_task(decision("fallback", []), MESSAGE)
-    assert got == Task(agent="advice", picked="none", text=MESSAGE)
+    assert got == Task(flow="normal_answer", picked="none", text=MESSAGE)
 
 
 def test_multi_step_decision_runs_only_the_first_step():
-    steps = [step("web_lookup", "find events"), step("edit_plan", "add them")]
+    steps = [step("advice", "find events"), step("edit_plan", "add them")]
     got = plan_task(decision("routed", steps), MESSAGE)
-    assert got == Task(agent="web_lookup", picked="web_lookup", text="find events")
+    assert got == Task(flow="advice", picked="advice", text="find events")
 
 
 def test_blank_task_uses_the_message():
     blank = RoutingStep.model_construct(id="s1", agent="advice", task="   ")
     got = plan_task(decision("routed", [blank]), MESSAGE)
-    assert got == Task(agent="advice", picked="advice", text=MESSAGE)
+    assert got == Task(flow="advice", picked="advice", text=MESSAGE)

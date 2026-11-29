@@ -297,10 +297,10 @@ def test_recent_messages_returns_last_n_oldest_first(db_conn, user):
 
 
 def test_count_today_filters_by_purpose(db_conn, trip):
-    log_call(db_conn, LlmCallRecord("generate", "m", "ok", trip_id=trip.id, input_tokens=10))
-    log_call(db_conn, LlmCallRecord("classify", "m", "rate_limited", error="429"))
+    log_call(db_conn, LlmCallRecord("generate_plan", "m", "ok", trip_id=trip.id, input_tokens=10))
+    log_call(db_conn, LlmCallRecord("orchestrate", "m", "rate_limited", error="429"))
     assert count_today(db_conn) == 2
-    assert count_today(db_conn, ["generate", "repair"]) == 1
+    assert count_today(db_conn, ["generate_plan", "repair"]) == 1
 
 
 def test_active_block_ignores_expired_block(db_conn):

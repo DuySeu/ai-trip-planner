@@ -3,12 +3,14 @@ import type { HotelCard as Hotel } from "../api/api.types.ts";
 import { siteOf } from "../format/siteOf.ts";
 import { useT } from "../i18n/LanguageProvider.tsx";
 import { BADGE, CARD, TITLE } from "../styles/recipes.ts";
+import { BookingLinks } from "./BookingLinks.tsx";
 import { Price } from "./Price.tsx";
 
 const HOME_ONLY = { home: "VND", local: null, local_to_home_rate: null, rate_date: null } as const;
 const META = "flex items-center gap-2 text-sm text-muted-foreground [&>svg]:shrink-0";
 
-// One hotel from a booking site: stars, area, a guide price per night and a link to its page
+// One hotel from a booking site: stars, area, a guide price per night, links to its live price on
+// booking sites and a link to the page it was found on
 export function HotelCard({ hotel }: { hotel: Hotel }) {
   const t = useT();
 
@@ -46,13 +48,16 @@ export function HotelCard({ hotel }: { hotel: Hotel }) {
           ))}
         </ul>
       )}
+      <div className="mt-auto">
+        <BookingLinks links={hotel.links ?? []} />
+      </div>
       <a
-        className="mt-auto inline-flex items-center gap-1 self-start text-sm font-medium text-primary underline underline-offset-3"
+        className="inline-flex items-center gap-1 self-start text-sm font-medium text-primary underline underline-offset-3"
         href={hotel.url}
         target="_blank"
         rel="noopener noreferrer"
       >
-        {t("hotels.viewOn", { site: siteOf(hotel.url) })}
+        {t("hotels.sourceOn", { site: siteOf(hotel.url) })}
         <ExternalLink size={14} strokeWidth={1.75} aria-hidden="true" />
       </a>
     </article>

@@ -1,4 +1,4 @@
-"""One chat turn: guard the message, plan its task, run the handler, stream the reply."""
+"""One chat turn: guard the message, plan its task, run its flow, stream the reply."""
 
 from __future__ import annotations
 
@@ -15,18 +15,10 @@ from domain.booking import BookingKind
 from domain.trip_request import Language
 from guardrail import Action
 from models.model_router import CallContext, ModelRouter
-from orchestration.booking_turn import run_booking_follow_up, run_booking_turn
-from orchestration.create_trip_turn import run_create_trip_turn
-from orchestration.discovery_turn import run_discover_turn, run_suggest_turn
 from orchestration.events import REPLY_ERRORS, ChatEvent, event_for_error, token_events
-from orchestration.guard_turn import OFF_TOPIC, check_message
-from orchestration.handlers import (
-    answer_about_plan,
-    answer_from_research,
-    edit_plan,
-    give_travel_advice,
-    localized,
-)
+from orchestration.flows import advice, booking, create_trip, discover, edit_plan, normal_answer
+from orchestration.guard import OFF_TOPIC, check_message
+from orchestration.prompt_text import localized
 from orchestration.state_manager import (
     ChatTurn,
     Reply,
@@ -34,7 +26,7 @@ from orchestration.state_manager import (
     reopen_on_failure,
     save_reply,
 )
-from orchestration.task_planner import AGENT_INTENT, classify, plan_task
+from orchestration.task_planner import FLOW_INTENT, classify, plan_task
 from research.places import Place
 from service.tavily.search import WebSearch
 
@@ -50,7 +42,7 @@ class ChatDeps:
     settings: Settings
     now: Callable[[], datetime]
     places: Callable[[str, Language], list[Place]]
-    # The guardrail config a typed message is checked against before the router; None skips it
+    # The guardrail config a typed message is checked against before the orchestrator; None skips it
     guardrail_config: Mapping[str, Any] | None = None
 
 
@@ -70,7 +62,7 @@ def stream_reply(turn: ChatTurn, deps: ChatDeps) -> Iterator[ChatEvent]:
     yield ChatEvent("done", {})
 
 
-# Classify the message and run the handler of its intent
+# Classify the message and run its flow
 def _dispatch(turn: ChatTurn, deps: ChatDeps, reply: Reply) -> Iterator[ChatEvent]:
     call_ctx = CallContext(
         trip_id=turn.trip_id,
@@ -83,9 +75,9 @@ def _dispatch(turn: ChatTurn, deps: ChatDeps, reply: Reply) -> Iterator[ChatEven
     if turn.follow_up is not None:
         # The card's id says what to run; these turns save their own assistant message
         if turn.follow_up.kind == "discover":
-            follow = run_suggest_turn(turn, deps, call_ctx)
+            follow = discover.run_follow_up(turn, deps, call_ctx)
         else:
-            follow = run_booking_follow_up(data, turn, deps, call_ctx)
+            follow = booking.run_follow_up(data, turn, deps, call_ctx)
         yield from reopen_on_failure(follow, turn.follow_up, deps)
         return
 
@@ -111,35 +103,32 @@ def _dispatch(turn: ChatTurn, deps: ChatDeps, reply: Reply) -> Iterator[ChatEven
         return
 
     task = plan_task(decision, turn.message.content)
-    agent = task.agent
+    flow = task.flow
     logger.info(
         "chat flow: %s (classifier picked %s, %s): %s",
-        agent,
+        flow,
         task.picked,
         decision.status,
         decision.reasoning,
     )
 
-    # These turns save their own assistant message
-    if agent == "discover":
-        yield from run_discover_turn(turn, deps, call_ctx)
+    # These flows save their own assistant message
+    if flow == "discover":
+        yield from discover.run(turn, deps, call_ctx)
         return
-    if agent == "create_trip":
-        yield from run_create_trip_turn(turn, deps)
+    if flow == "create_trip":
+        yield from create_trip.run(turn, deps)
         return
-    if agent in ("hotel_search", "flight_search"):
-        kind: BookingKind = "hotel" if agent == "hotel_search" else "flight"
-        yield from run_booking_turn(data, turn, deps, call_ctx, kind, task.text)
+    if flow in ("hotel_search", "flight_search"):
+        kind: BookingKind = "hotel" if flow == "hotel_search" else "flight"
+        yield from booking.run(data, turn, deps, call_ctx, kind, task.text)
         return
 
-    reply.intent = AGENT_INTENT[agent]
-    match agent:
+    reply.intent = FLOW_INTENT[flow]
+    match flow:
         case "edit_plan":
-            yield from edit_plan(data, turn, deps, call_ctx)
-        case "web_lookup":
-            reply.metadata = {"searched": True}
-            yield from answer_from_research(data, turn, deps, call_ctx, task.text)
-        case _ if data.plan is not None:
-            yield from answer_about_plan(data, turn, deps, call_ctx)
+            yield from edit_plan.run(data, turn, deps, call_ctx)
+        case "advice":
+            yield from advice.run(data, turn, deps, call_ctx, task.text, reply)
         case _:
-            yield from give_travel_advice(data, turn, deps, call_ctx)
+            yield from normal_answer.run(data, turn, deps, call_ctx)

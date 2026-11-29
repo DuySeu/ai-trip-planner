@@ -10,14 +10,14 @@ import logging
 from collections.abc import Iterator
 from typing import TYPE_CHECKING
 
-from agents.create_trip_agent import CreateTripAgent, drop_past_dates
+from agents.trip_draft_agent import TripDraftAgent, drop_past_dates
 from core.exceptions import InvalidLLMOutput, LLMUnavailable, ResearchFailed
 from db.repositories import conversations, messages
 from domain.discovery import RequestDraft, TripFormExtract, merge_draft
-from domain.trip_request import Destination, Language, today_in_vietnam
+from domain.trip_request import VIETNAMESE_LETTER, Destination, Language, today_in_vietnam
 from models.model_router import CallContext
 from orchestration.events import ChatEvent, metadata_event
-from orchestration.handlers import VIETNAMESE_LETTER, conversation_text
+from orchestration.prompt_text import conversation_text
 from orchestration.state_manager import HISTORY_MESSAGES
 
 if TYPE_CHECKING:
@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 
 # Save a trip form message and the draft it shows, then emit one metadata event.
 # Running out of AI quota ends the turn with an error; any other model failure still gives a form.
-def run_create_trip_turn(turn: ChatTurn, deps: ChatDeps) -> Iterator[ChatEvent]:
+def run(turn: ChatTurn, deps: ChatDeps) -> Iterator[ChatEvent]:
     call_ctx = CallContext(
         trip_id=turn.trip_id,
         conversation_id=turn.conversation_id,
@@ -47,7 +47,7 @@ def run_create_trip_turn(turn: ChatTurn, deps: ChatDeps) -> Iterator[ChatEvent]:
     # Read the chat; a model that fails leaves the form to the old draft and the defaults
     today = today_in_vietnam(deps.now())
     try:
-        extract = CreateTripAgent(deps.router).run(
+        extract = TripDraftAgent(deps.router).run(
             known, today, conversation_text(history), message, call_ctx
         )
     except (InvalidLLMOutput, LLMUnavailable) as exc:

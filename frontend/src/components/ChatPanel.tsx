@@ -26,6 +26,7 @@ import { apiRequest } from "../api/client.ts";
 import { createConversation, useConversation, useSetChatModel } from "../api/conversations.ts";
 import { useCurrentLocation } from "../api/location.ts";
 import { useModels } from "../api/models.ts";
+import { sourcesOf } from "../chat/citations.ts";
 import { useChatStream } from "../chat/useChatStream.ts";
 import { formatDay } from "../format/dates.ts";
 import { codeKey, errorKey } from "../i18n/errorKey.ts";
@@ -36,9 +37,12 @@ import { ChatTripForm } from "./ChatTripForm.tsx";
 import { ChatTripProgress } from "./ChatTripProgress.tsx";
 import { BookingDates } from "./BookingDates.tsx";
 import { CardSlider } from "./CardSlider.tsx";
+import { CitedText } from "./CitedText.tsx";
 import { DiscoverQuestionnaire } from "./DiscoverQuestionnaire.tsx";
+import { BookingLinks } from "./BookingLinks.tsx";
 import { FlightCard } from "./FlightCard.tsx";
 import { HotelCard } from "./HotelCard.tsx";
+import { MessageActions } from "./MessageActions.tsx";
 import { SuggestionCard } from "./SuggestionCard.tsx";
 import { DEFAULT_ORIGIN } from "./validateTripForm.ts";
 import { BANNER, BUTTON, TITLE } from "../styles/recipes.ts";
@@ -271,28 +275,42 @@ export function ChatPanel({ header, conversationId, trip, disabledReason, onConv
         />
       );
     }
+    // Links to the live price for the searched dates, under the cards (alone when there are none)
+    const siteLinks = meta.links ?? [];
+    const links = siteLinks.length > 0 && (
+      <div className="flex flex-col gap-2">
+        <p className="text-sm text-muted-foreground">{t("booking.livePrices")}</p>
+        <BookingLinks links={siteLinks} />
+      </div>
+    );
     if (meta.kind === "hotel") {
       const dates = meta.dates;
       return (
-        <CardSlider
-          labels={{ title: "hotels.title", previous: "hotels.previous", next: "hotels.next" }}
-          subtitle={dates && t("booking.hotelDates", { checkIn: formatDay(dates.check_in, lang), checkOut: formatDay(dates.check_out, lang) })}
-          items={meta.cards.map((hotel) => ({ key: `${hotel.source_id}-${hotel.name}`, node: <HotelCard hotel={hotel} /> }))}
-        />
+        <div className="flex min-w-0 flex-col gap-3">
+          <CardSlider
+            labels={{ title: "hotels.title", previous: "hotels.previous", next: "hotels.next" }}
+            subtitle={dates && t("booking.hotelDates", { checkIn: formatDay(dates.check_in, lang), checkOut: formatDay(dates.check_out, lang) })}
+            items={meta.cards.map((hotel) => ({ key: `${hotel.source_id}-${hotel.name}`, node: <HotelCard hotel={hotel} /> }))}
+          />
+          {links}
+        </div>
       );
     }
     const dates = meta.dates;
     return (
-      <CardSlider
-        labels={{ title: "flights.title", previous: "flights.previous", next: "flights.next" }}
-        subtitle={
-          dates &&
-          (dates.return
-            ? t("booking.flightDatesReturn", { depart: formatDay(dates.depart, lang), return: formatDay(dates.return, lang) })
-            : t("booking.flightDates", { depart: formatDay(dates.depart, lang) }))
-        }
-        items={meta.cards.map((flight) => ({ key: `${flight.source_id}-${flight.carrier}-${flight.route}`, node: <FlightCard flight={flight} /> }))}
-      />
+      <div className="flex min-w-0 flex-col gap-3">
+        <CardSlider
+          labels={{ title: "flights.title", previous: "flights.previous", next: "flights.next" }}
+          subtitle={
+            dates &&
+            (dates.return
+              ? t("booking.flightDatesReturn", { depart: formatDay(dates.depart, lang), return: formatDay(dates.return, lang) })
+              : t("booking.flightDates", { depart: formatDay(dates.depart, lang) }))
+          }
+          items={meta.cards.map((flight) => ({ key: `${flight.source_id}-${flight.carrier}-${flight.route}`, node: <FlightCard flight={flight} /> }))}
+        />
+        {links}
+      </div>
     );
   };
 
@@ -396,11 +414,12 @@ export function ChatPanel({ header, conversationId, trip, disabledReason, onConv
             ) : (
               <li key={message.id} className={ASSISTANT}>
                 <span className="sr-only">{t("chat.assistant")}: </span>
-                {message.content && <p className={TEXT}>{message.content}</p>}
+                {message.content && <CitedText text={message.content} sources={sourcesOf(message)} />}
                 {renderMetadata(message)}
                 {message.id === lastAssistant?.id && state.kind === "idle" && state.hasUpdatedPlan && (
                   <p className={PLAN_UPDATED}>{t("chat.planUpdated")}</p>
                 )}
+                {message.content && <MessageActions message={message} />}
               </li>
             ),
           )}

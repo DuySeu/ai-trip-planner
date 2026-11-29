@@ -23,6 +23,8 @@ LLM_PROVIDERS = ("openrouter", "openai", "bedrock")
 # The key each provider needs; Bedrock may use boto3's default credential chain instead
 PROVIDER_KEYS = {"openrouter": "OPENROUTER_API_KEY", "openai": "OPENAI_API_KEY"}
 
+# The variables that name one model each
+MODEL_VARS = ("GUARD_MODEL", "ORCHESTRATOR_MODEL", "CHAT_MODEL")
 PARSERS: dict[str, Callable[[str], Any]] = {
     "str": str,
     "int": int,
@@ -59,9 +61,10 @@ class DbSettings:
 class Settings:
     db: DbSettings
     tavily_api_key: str
-    planner_models: tuple[str, ...]
-    chat_models: tuple[str, ...]
-    classifier_models: tuple[str, ...]
+    # One model id each: the guardrail check, the orchestrator, and every other step ("Auto")
+    guard_model: str
+    orchestrator_model: str
+    chat_model: str
     daily_llm_ceiling_new_trips: int
     daily_llm_ceiling_chat: int
     daily_tavily_ceiling: int
@@ -81,7 +84,7 @@ class Settings:
     user_trips_per_day: int = 5
     user_chat_per_day: int = 100
     template_path: str = "data/trip-template.xlsx"
-    # One provider for the whole app; the *_MODELS lists hold that provider's model ids
+    # One provider for the whole app; the *_MODEL variables hold that provider's model ids
     llm_provider: str = "openrouter"
     # Output token limit, sent only where the API requires one (Bedrock)
     max_output_tokens: int = 4096
@@ -102,6 +105,9 @@ def load_settings(env: Mapping[str, str]) -> Settings:
     db_values, db_problems = _read_fields(DbSettings, env, prefix="DB_")
     values, problems = _read_fields(Settings, env, prefix="", skip={"db"})
     problems = db_problems + problems + _provider_problems(env)
+    problems += [
+        f"{name}: one model id, not a list" for name in MODEL_VARS if "," in env.get(name, "")
+    ]
     if problems:
         raise ValueError(f"Invalid settings: {'; '.join(problems)}")
 

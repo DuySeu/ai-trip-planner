@@ -193,7 +193,7 @@ def generate_plan(
         return check_plan(_assemble(draft, request, research), request, known_ids).errors
 
     result = call_json(
-        router, "generate", system, [first_message], DraftPlan, check, ctx, HIDDEN_FIELDS
+        router, "generate_plan", system, [first_message], DraftPlan, check, ctx, HIDDEN_FIELDS
     )
     plan = check_plan(_assemble(result.value, request, research), request, known_ids).plan
     model_id = result.model_id
@@ -215,7 +215,7 @@ def generate_plan(
         ]
         try:
             cut = call_json(
-                router, "generate", system, messages, DraftPlan, check, ctx, HIDDEN_FIELDS
+                router, "generate_plan", system, messages, DraftPlan, check, ctx, HIDDEN_FIELDS
             )
         except (InvalidLLMOutput, LLMUnavailable) as exc:
             logger.warning("budget cut failed, keeping the first plan: %s", exc)

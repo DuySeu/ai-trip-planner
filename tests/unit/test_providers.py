@@ -263,7 +263,7 @@ def test_openai_maps_sdk_errors_to_outcomes(error: Exception, outcome: str):
 
 
 def test_openai_unknown_model_id_is_a_provider_error_not_a_crash():
-    # A model id left over from OpenRouter in CHAT_MODELS: OpenAI answers 404
+    # A model id left over from OpenRouter in CHAT_MODEL: OpenAI answers 404
     provider = openai_with(RecordingCompletions(error=openai_status(404)))
     assert provider.accepts(MODEL_A)
     with pytest.raises(ProviderCallError) as raised:

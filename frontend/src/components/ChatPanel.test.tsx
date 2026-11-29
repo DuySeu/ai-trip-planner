@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { apiUrl } from "../api/client.ts";
 import type { Message } from "../api/api.types.ts";
 import { DOMESTIC_TRIP_ID, HOTEL_CARDS, LIGHTNING_MODEL, SEED_CONVERSATION_ID } from "../mocks/fixtures.ts";
@@ -12,6 +12,7 @@ import { renderApp } from "../test/renderApp.tsx";
 
 const composer = () => screen.getByRole("textbox", { name: "Message" });
 const LIGHTNING = LIGHTNING_MODEL;
+const VNEXPRESS = { n: 1, title: "VnExpress", url: "https://vnexpress.net/a" };
 // The seeded conversation, as the mock server keeps it
 const seeded = () => mockDb.conversations.find((c) => c.id === SEED_CONVERSATION_ID) ?? expect.unreachable("no seeded conversation");
 
@@ -281,6 +282,16 @@ describe("ChatPanel", () => {
     expect(card.getByText("No price shown")).toBeInTheDocument();
   });
 
+  it("hotel_results_link_to_the_live_price_on_booking_sites", async () => {
+    const { user } = renderApp(`/chat/${SEED_CONVERSATION_ID}`);
+    await screen.findByText(/three places that fit a cool/);
+    await user.type(composer(), "khách sạn ở Hải Phòng bao nhiêu tiền?{Enter}");
+    const card = within((await screen.findByRole("heading", { name: "Mercure Hai Phong" })).closest("article") as HTMLElement);
+    expect(card.getByRole("link", { name: "Price on Booking.com" })).toHaveAttribute("href", expect.stringContaining("checkin=2026-12-20"));
+    expect(screen.getByText("Check the live price for your dates")).toBeInTheDocument();
+    expect(screen.getAllByRole("link", { name: "Price on Agoda" })).toHaveLength(2);
+  });
+
   it("old_hotel_message_from_the_migration_shows_the_slider", async () => {
     addMessage("booking_search", { kind: "hotel", status: "results", query: "", dates: null, cards: HOTEL_CARDS }, "Prices change.");
     renderApp(`/chat/${SEED_CONVERSATION_ID}`);
@@ -540,6 +551,105 @@ describe("ChatPanel", () => {
     await user.click(picker);
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
   });
+
+  it("web_answer_turns_citations_into_source_links", async () => {
+    addMessage("advice", { searched: true, sources: [VNEXPRESS] }, "Pháo hoa tháng 6 [1].");
+    renderApp(`/chat/${SEED_CONVERSATION_ID}`);
+    const links = await screen.findAllByRole("link", { name: "Source 1: VnExpress" });
+    expect(links).toHaveLength(1);
+    expect(links[0]).toHaveAttribute("href", VNEXPRESS.url);
+    expect(screen.queryByText("Sources:")).not.toBeInTheDocument();
+  });
+
+  it("old_searched_answer_without_sources_keeps_brackets_as_text", async () => {
+    addMessage("advice", { searched: true }, "Xem [1].");
+    renderApp(`/chat/${SEED_CONVERSATION_ID}`);
+    expect(await screen.findByText("Xem [1].")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /^Source 1/ })).not.toBeInTheDocument();
+    expect(screen.queryByText("Sources:")).not.toBeInTheDocument();
+  });
+
+  it("copy_puts_answer_and_sources_on_the_clipboard", async () => {
+    addMessage("advice", { searched: true, sources: [VNEXPRESS] }, "Pháo hoa tháng 6 [1].");
+    const { user } = renderApp(`/chat/${SEED_CONVERSATION_ID}`);
+    const write = vi.spyOn(navigator.clipboard, "writeText");
+    await user.click(await lastToolbarButton("Copy"));
+    expect(write).toHaveBeenCalledWith("Pháo hoa tháng 6 [1].\n\nSources:\n[1] VnExpress – https://vnexpress.net/a");
+    expect(await screen.findByRole("button", { name: "Copied" })).toBeInTheDocument();
+  });
+
+  it("copy_that_fails_keeps_the_copy_button", async () => {
+    addMessage("advice", null, "Mang áo khoác.");
+    const { user } = renderApp(`/chat/${SEED_CONVERSATION_ID}`);
+    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied"));
+    const copy = await lastToolbarButton("Copy");
+    await user.click(copy);
+    await waitFor(() => expect(copy).toHaveAccessibleName("Copy"));
+    expect(screen.queryByRole("button", { name: "Copied" })).not.toBeInTheDocument();
+  });
+
+  it("sources_button_lists_links_and_falls_back_to_domain", async () => {
+    addMessage("advice", { searched: true, sources: [{ n: 1, title: null, url: "https://www.dulich.vn/b" }] }, "Xem [1].");
+    const { user } = renderApp(`/chat/${SEED_CONVERSATION_ID}`);
+    const sources = await lastToolbarButton("Sources (1)");
+    expect(sources).toHaveAttribute("aria-expanded", "false");
+    await user.click(sources);
+    expect(sources).toHaveAttribute("aria-expanded", "true");
+    const list = screen.getByRole("list", { name: "Sources (1)" });
+    expect(within(list).getByRole("link", { name: /www\.dulich\.vn/ })).toHaveAttribute("href", "https://www.dulich.vn/b");
+  });
+
+  it("answer_without_sources_has_no_sources_button", async () => {
+    addMessage("advice", null, "Mang áo khoác.");
+    renderApp(`/chat/${SEED_CONVERSATION_ID}`);
+    const bar = (await screen.findAllByRole("toolbar", { name: "Message actions" })).at(-1) as HTMLElement;
+    expect(within(bar).getByRole("button", { name: "Copy" })).toBeInTheDocument();
+    expect(within(bar).queryByRole("button", { name: /^Sources/ })).not.toBeInTheDocument();
+  });
+
+  it("dislike_opens_a_dialog_and_other_shows_the_note", async () => {
+    addMessage("advice", null, "Mang áo khoác.");
+    const { user } = renderApp(`/chat/${SEED_CONVERSATION_ID}`);
+    const dislike = await lastToolbarButton("Not helpful");
+    await user.click(dislike);
+    expect(dislike).toHaveAttribute("aria-pressed", "true");
+    const dialog = within(screen.getByRole("dialog", { name: "What went wrong?" }));
+    const send = dialog.getByRole("button", { name: "Send" });
+    expect(send).toBeDisabled();
+    expect(dialog.queryByRole("textbox")).not.toBeInTheDocument();
+    const wrong = dialog.getByRole("radio", { name: "Wrong information" });
+    await user.click(wrong);
+    expect(send).toBeEnabled();
+    await user.click(dialog.getByRole("radio", { name: "Other" }));
+    expect(wrong).not.toBeChecked();
+    await user.type(dialog.getByRole("textbox", { name: "Tell us what went wrong" }), "Sai giá");
+    await user.click(send);
+    expect(await screen.findByText("Thanks for your feedback")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("canceling_the_feedback_dialog_clears_the_dislike", async () => {
+    addMessage("advice", null, "Mang áo khoác.");
+    const { user } = renderApp(`/chat/${SEED_CONVERSATION_ID}`);
+    const dislike = await lastToolbarButton("Not helpful");
+    await user.click(dislike);
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(dislike).toHaveAttribute("aria-pressed", "false");
+    expect(screen.queryByText("Thanks for your feedback")).not.toBeInTheDocument();
+  });
+
+  it("streaming_reply_has_no_action_bar", async () => {
+    mockDb.tokenGapMs = 200;
+    const { user } = renderApp("/chat");
+    await screen.findByRole("heading", { name: "Where would you like to go?" });
+    await user.type(composer(), "Is December cold in Hà Nội?{Enter}");
+    await screen.findByText("Thinking...");
+    expect(screen.queryByRole("toolbar", { name: "Message actions" })).not.toBeInTheDocument();
+    mockDb.tokenGapMs = 0;
+    await waitFor(() => expect(screen.getByRole("log")).toHaveAttribute("aria-busy", "false"), { timeout: 3000 });
+    expect(await screen.findAllByRole("toolbar", { name: "Message actions" })).toHaveLength(1);
+  });
 });
 
 const CITY = "Thành phố Hồ Chí Minh";
@@ -726,3 +836,9 @@ describe("ChatPanel with the visitor's location", () => {
     expect(card.getByRole("button", { name: "Hà Nội" })).toHaveAttribute("aria-pressed", "true");
   });
 });
+
+// A button of the newest message's action bar
+async function lastToolbarButton(name: string) {
+  const bar = (await screen.findAllByRole("toolbar", { name: "Message actions" })).at(-1) as HTMLElement;
+  return within(bar).getByRole("button", { name });
+}

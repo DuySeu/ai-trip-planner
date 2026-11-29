@@ -1,4 +1,4 @@
-"""Decide what a chat turn runs: the agents the classifier may pick, its call, and the one task
+"""Decide what a chat turn runs: the flows the orchestrator may pick, its call, and the one task
 taken from its decision."""
 
 from __future__ import annotations
@@ -16,22 +16,23 @@ if TYPE_CHECKING:
     # Imported for annotations only: orchestrator imports this module
     from orchestration.orchestrator import ChatDeps
 
-# The agents the classifier may route to, with the descriptions it sees
+# The flows the orchestrator may pick, with the descriptions it sees. Several flows may share an
+# intent: the flow decides what runs, the intent decides how the frontend shows it
 CATALOG: tuple[AgentSpec, ...] = (
     AgentSpec(
-        name="advice",
-        description="Answer a travel question from what is known: a question about the plan of "
-        "the open trip, or general advice and tips (what to pack, which area to stay in, how to "
-        "get around, is a month good for a place). Also questions asked while thinking about a "
-        'trip, such as "I want 3 days in Hai Phong, which area is good?". No web search.',
+        name="normal_answer",
+        description="Greetings, thanks, goodbyes, small talk, questions about what the assistant "
+        "can do, and questions about the plan of the open trip that the plan already answers, "
+        'such as "what do we do on day 2?" or "how much does the trip cost?". No web search.',
     ),
     AgentSpec(
-        name="web_lookup",
-        description="A question that needs new, current facts from the web that general "
-        'knowledge and the plan do not hold, such as "what festivals are on in Da Nang in '
-        'July?" or visa rules this year. Not for hotels or flights (hotel_search and '
-        "flight_search do those) and not for a question about the open plan. The step task is "
-        "the web search query.",
+        name="advice",
+        description="Any other travel question: general tips (what to pack, how to avoid motion "
+        "sickness), facts about a place (which area to stay in, what to see, how to get around, "
+        "festivals, visa rules), or advice for a trip whose destination is named. Also a "
+        "question about a place in the open plan that the plan does not answer. Not for hotels "
+        "or flights (hotel_search and flight_search do those) and not for ideas of where to go "
+        "(discover does that). The step task is the web search query.",
     ),
     AgentSpec(
         name="discover",
@@ -69,10 +70,10 @@ CATALOG: tuple[AgentSpec, ...] = (
         "or change its dates, number of travelers, origin or language.",
     ),
 )
-# The intent saved for each agent; an agent the catalog does not have is advice
-AGENT_INTENT: Mapping[str, str] = {
+# The intent saved for each flow; a flow the catalog does not have runs normal_answer
+FLOW_INTENT: Mapping[str, str] = {
+    "normal_answer": "advice",
     "advice": "advice",
-    "web_lookup": "advice",
     "discover": "discover",
     "hotel_search": "booking_search",
     "flight_search": "booking_search",
@@ -81,11 +82,11 @@ AGENT_INTENT: Mapping[str, str] = {
 }
 
 
-# The one task a turn runs: the agent (always a key of AGENT_INTENT), what the classifier picked
-# ("none" when it picked nothing) and the text the agent works on
+# The one task a turn runs: the flow (always a key of FLOW_INTENT), what the classifier picked
+# ("none" when it picked nothing) and the text the flow works on
 @dataclass(frozen=True)
 class Task:
-    agent: str
+    flow: str
     picked: str
     text: str
 
@@ -101,9 +102,9 @@ def classify(
 
 # The task of a decision; the visitor's message when the step gives no task text
 def plan_task(decision: RoutingDecision, message: str) -> Task:
-    # ponytail: only the first step runs; a multi-step decision is cut to its first agent
+    # ponytail: only the first step runs; a multi-step decision is cut to its first flow
     step = decision.steps[0] if decision.status == "routed" else None
     picked = step.agent if step is not None else "none"
-    agent = picked if picked in AGENT_INTENT else "advice"
+    flow = picked if picked in FLOW_INTENT else "normal_answer"
     text = step.task.strip() if step is not None and step.task.strip() else message
-    return Task(agent, picked, text)
+    return Task(flow, picked, text)

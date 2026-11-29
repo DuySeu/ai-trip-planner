@@ -189,7 +189,7 @@ def test_deleting_trip_cascades_to_everything_under_it(db_conn):
         "INSERT INTO research_results (trip_id, kind, title) VALUES (%s, 'food', 'x')", (trip,)
     )
     db_conn.execute(
-        "INSERT INTO llm_calls (trip_id, purpose, model_id, outcome) VALUES (%s, 'generate', 'm', 'ok')",
+        "INSERT INTO llm_calls (trip_id, purpose, model_id, outcome) VALUES (%s, 'generate_plan', 'm', 'ok')",
         (trip,),
     )
 
@@ -211,14 +211,14 @@ def test_llm_call_tracks_message_and_outlives_it(db_conn):
     ).fetchone()[0]
     db_conn.execute(
         "INSERT INTO llm_calls (conversation_id, message_id, purpose, model_id, outcome) "
-        "VALUES (%s, %s, 'classify', 'm', 'ok')",
+        "VALUES (%s, %s, 'orchestrate', 'm', 'ok')",
         (conversation, message),
     )
 
     db_conn.execute("DELETE FROM conversations WHERE id = %s", (conversation,))
 
     row = db_conn.execute("SELECT conversation_id, message_id, purpose FROM llm_calls").fetchone()
-    assert row == (None, None, "classify")
+    assert row == (None, None, "orchestrate")
 
 
 def test_deleting_trip_keeps_conversations_and_messages(db_conn):
@@ -338,11 +338,32 @@ def test_quota_blocks_accept_every_llm_provider_and_tavily_only(db_conn):
         )
 
 
-def test_llm_calls_accept_the_embed_purpose(db_conn):
+@pytest.mark.parametrize(
+    "purpose",
+    [
+        "orchestrate",
+        "guard",
+        "trip_draft",
+        "suggest_destinations",
+        "normal_answer",
+        "advice",
+        "hotel_options",
+        "flight_options",
+        "generate_plan",
+        "edit_plan",
+        "repair",
+        "embed",
+    ],
+)
+def test_llm_calls_accept_every_purpose(db_conn, purpose):
     db_conn.execute(
-        "INSERT INTO llm_calls (purpose, model_id, outcome) VALUES ('embed', 'e/one:free', 'ok')"
+        "INSERT INTO llm_calls (purpose, model_id, outcome) VALUES (%s, 'm', 'ok')", (purpose,)
     )
+
+
+@pytest.mark.parametrize("old", ["classify", "answer", "discover", "suggest", "generate", "edit"])
+def test_llm_calls_reject_the_old_purposes(db_conn, old):
     with pytest.raises(psycopg.errors.CheckViolation):
         db_conn.execute(
-            "INSERT INTO llm_calls (purpose, model_id, outcome) VALUES ('other', 'm', 'ok')"
+            "INSERT INTO llm_calls (purpose, model_id, outcome) VALUES (%s, 'm', 'ok')", (old,)
         )

@@ -69,7 +69,7 @@ class OrchestratorAgent(BaseAgent):
 
         # Attempt 1
         response, model_id = self.router.invoke_with_model(
-            "classify", [user_payload], system_prompt, ctx
+            "orchestrate", [user_payload], system_prompt, ctx
         )
         input_tokens, output_tokens = response.input_tokens, response.output_tokens
         output, errors = parse_output(response.answer, catalog)
@@ -86,7 +86,7 @@ class OrchestratorAgent(BaseAgent):
                 },
             ]
             response, model_id = self.router.invoke_with_model(
-                "classify", repair_messages, system_prompt, ctx
+                "orchestrate", repair_messages, system_prompt, ctx
             )
             input_tokens += response.input_tokens
             output_tokens += response.output_tokens

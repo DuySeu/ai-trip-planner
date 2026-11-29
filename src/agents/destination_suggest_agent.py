@@ -1,6 +1,6 @@
-"""Discover suggest agent: a short reply and up to MAX_CARDS destination cards from search hits.
+"""Destination suggest agent: a short reply and up to MAX_CARDS destination cards from search hits.
 
-One LLM call (purpose ``suggest``). The caller searches and renders the hits; this agent
+One LLM call (purpose ``suggest_destinations``). The caller searches and renders the hits; this agent
 builds the prompt, repairs once when no card is usable, and returns cards already cleaned."""
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ from datetime import date
 from typing import Any
 
 from agents.base_agent import BaseAgent
-from core.prompts import discovery_suggest_prompt
+from core.prompts import destination_suggest_prompt
 from domain.discovery import (
     HIDDEN_FIELDS,
     MAX_CARDS,
@@ -21,7 +21,7 @@ from domain.discovery import (
 from models.model_router import CallContext
 
 
-class DiscoverSuggestAgent(BaseAgent):
+class DestinationSuggestAgent(BaseAgent):
     # Write the reply and the cards from the sources; known_source_ids are the ids the research holds
     # conversation is the rendered <conversation> block, "" when there is none
     def run(
@@ -45,8 +45,8 @@ class DiscoverSuggestAgent(BaseAgent):
 
         content = discovery_content(today, draft, conversation, message, sources)
         reply = self.ask_json(
-            "suggest",
-            discovery_suggest_prompt,
+            "suggest_destinations",
+            destination_suggest_prompt,
             SuggestionsReply,
             content,
             ctx,

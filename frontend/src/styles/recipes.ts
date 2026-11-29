@@ -52,3 +52,8 @@ export const EMPTY_STATE =
   "flex flex-col items-center gap-4 px-4 py-12 text-center [&>svg]:text-muted-foreground [&_p]:max-w-[48ch]";
 
 export const READING = "mx-auto w-full max-w-(--shell-reading)";
+
+// Choice chip; CHECKBOX_CHIP wraps a visually hidden checkbox and shows its checked state
+export const CHIP =
+  "group inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-full border border-input bg-card px-4 text-sm font-medium select-none hover:border-primary disabled:cursor-not-allowed disabled:opacity-50";
+export const CHECKBOX_CHIP = `${CHIP} has-checked:border-primary has-checked:bg-accent has-checked:text-accent-foreground has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring`;

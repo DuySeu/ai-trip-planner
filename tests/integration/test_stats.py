@@ -53,11 +53,13 @@ def test_health_on_empty_database(db_conn):
 def test_health_counts_llm_calls_with_null_tokens(db_conn):
     log_call(
         db_conn,
-        LlmCallRecord("classify", "m/a", "ok", input_tokens=100, output_tokens=20, latency_ms=1000),
+        LlmCallRecord(
+            "orchestrate", "m/a", "ok", input_tokens=100, output_tokens=20, latency_ms=1000
+        ),
     )
-    log_call(db_conn, LlmCallRecord("classify", "m/a", "rate_limited"))
-    log_call(db_conn, LlmCallRecord("answer", "m/b", "ok", latency_ms=3000))
-    log_call(db_conn, LlmCallRecord("answer", "m/b", "ok", input_tokens=7))
+    log_call(db_conn, LlmCallRecord("orchestrate", "m/a", "rate_limited"))
+    log_call(db_conn, LlmCallRecord("normal_answer", "m/b", "ok", latency_ms=3000))
+    log_call(db_conn, LlmCallRecord("normal_answer", "m/b", "ok", input_tokens=7))
     db_conn.execute(
         "UPDATE llm_calls SET created_at = now() - interval '2 days' WHERE input_tokens = 7"
     )

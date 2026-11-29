@@ -1,4 +1,4 @@
-"""The guardrail in front of the chat router: a typed message that is not about travel stops here."""
+"""The guardrail in front of the orchestrator: a typed message that is not about travel stops here."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from typing import Any
 from db.repositories.messages import MessageRow
 from guardrail import Decision, load_guardrail
 from models.model_router import CallContext, ModelRouter
-from orchestration.handlers import data_text
+from orchestration.prompt_text import data_text
 from orchestration.state_manager import message_for_model
 
 # Text files of the guards, read once at import so a missing file fails at startup
@@ -25,7 +25,7 @@ DENYLIST = [
     if line.strip()
 ]
 # The guards a typed message goes through, top to bottom, cheap first. The llm_judge has no model,
-# so the router uses the "guard" purpose chain (CLASSIFIER_MODELS): its calls are logged in
+# so the router uses the "guard" purpose model (GUARD_MODEL): its calls are logged in
 # llm_calls and count toward the chat ceiling. No max_length guard: SendMessageBody already caps a
 # message at 4000 characters.
 GUARDRAIL_CONFIG: Mapping[str, Any] = {

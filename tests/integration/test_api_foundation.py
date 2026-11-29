@@ -27,9 +27,9 @@ ENV = {
     "DB_NAME": "n",
     "OPENROUTER_API_KEY": "k",
     "TAVILY_API_KEY": "k",
-    "PLANNER_MODELS": "a/b:free",
-    "CHAT_MODELS": "a/b:free",
-    "CLASSIFIER_MODELS": "a/b:free",
+    "GUARD_MODEL": "a/b:free",
+    "ORCHESTRATOR_MODEL": "a/b:free",
+    "CHAT_MODEL": "a/b:free",
     "DAILY_LLM_CEILING_NEW_TRIPS": "2",
     "DAILY_LLM_CEILING_CHAT": "4",
     "DAILY_TAVILY_CEILING": "100",
@@ -230,7 +230,7 @@ def test_expired_quota_block_lets_requests_through(db_pool, db_conn):
 def test_new_trip_ceiling_blocks_trips_but_not_chat(db_pool, db_conn):
     # The trip ceiling is 2 calls today and the chat ceiling 4
     for _ in range(2):
-        llm_calls.log_call(db_conn, llm_calls.LlmCallRecord("generate", "a/b:free", "ok"))
+        llm_calls.log_call(db_conn, llm_calls.LlmCallRecord("generate_plan", "a/b:free", "ok"))
     client = quota_app(db_pool)
     trip = client.post("/trip")
     assert trip.status_code == 429
@@ -238,7 +238,7 @@ def test_new_trip_ceiling_blocks_trips_but_not_chat(db_pool, db_conn):
     assert client.post("/gated-chat").status_code == 200
 
     for _ in range(2):
-        llm_calls.log_call(db_conn, llm_calls.LlmCallRecord("answer", "a/b:free", "ok"))
+        llm_calls.log_call(db_conn, llm_calls.LlmCallRecord("normal_answer", "a/b:free", "ok"))
     assert client.post("/gated-chat").status_code == 429
 
 

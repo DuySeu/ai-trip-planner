@@ -10,9 +10,9 @@ MIN_ENV = {
     "DB_NAME": "trip",
     "OPENROUTER_API_KEY": "or-key",
     "TAVILY_API_KEY": "tv-key",
-    "PLANNER_MODELS": "a/b:free, c/d:free",
-    "CHAT_MODELS": "a/b:free",
-    "CLASSIFIER_MODELS": "a/b:free",
+    "GUARD_MODEL": "g/one:free",
+    "ORCHESTRATOR_MODEL": "o/one:free",
+    "CHAT_MODEL": "a/b:free",
     "DAILY_LLM_CEILING_NEW_TRIPS": "800",
     "DAILY_LLM_CEILING_CHAT": "950",
     "DAILY_TAVILY_CEILING": "30",
@@ -21,7 +21,11 @@ MIN_ENV = {
 
 def test_load_settings_reads_required_and_defaults():
     s = load_settings(MIN_ENV)
-    assert s.planner_models == ("a/b:free", "c/d:free")
+    assert (s.guard_model, s.orchestrator_model, s.chat_model) == (
+        "g/one:free",
+        "o/one:free",
+        "a/b:free",
+    )
     assert s.llm_calls_per_job == 6
     assert s.trust_proxy_headers is False
     assert s.cors_origins == ("http://localhost:5173",)
@@ -113,3 +117,20 @@ def test_embedding_models_are_optional_and_parsed_like_the_other_chains():
     assert load_settings(MIN_ENV).embedding_models == ()
     env = {**MIN_ENV, "EMBEDDING_MODELS": "e/one:free, e/two:free"}
     assert load_settings(env).embedding_models == ("e/one:free", "e/two:free")
+
+
+def test_old_model_list_variables_are_not_enough():
+    env = {k: v for k, v in MIN_ENV.items() if not k.endswith("_MODEL")}
+    env |= {
+        "PLANNER_MODELS": "a/b:free",
+        "CHAT_MODELS": "a/b:free",
+        "CLASSIFIER_MODELS": "a/b:free",
+    }
+    with pytest.raises(ValueError) as e:
+        load_settings(env)
+    assert all(n in str(e.value) for n in ("GUARD_MODEL", "ORCHESTRATOR_MODEL", "CHAT_MODEL"))
+
+
+def test_model_variable_with_a_comma_is_rejected():
+    with pytest.raises(ValueError, match="CHAT_MODEL"):
+        load_settings({**MIN_ENV, "CHAT_MODEL": "a/b:free, c/d:free"})

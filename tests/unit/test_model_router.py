@@ -63,9 +63,10 @@ def make_router(
 ) -> tuple[ModelRouter, FakeSink]:
     sink = sink or FakeSink()
     chain: Mapping[Purpose, Sequence[str]] = {
-        "generate": list(models),
-        "answer": list(chat),
-        "classify": list(chat),
+        "generate_plan": list(models),
+        "normal_answer": list(chat),
+        "orchestrate": list(chat),
+        "guard": list(chat),
     }
     router = ModelRouter(
         llm=provider,
@@ -81,8 +82,8 @@ def make_router(
 
 def test_models_for_drops_ids_the_provider_does_not_accept():
     router, _ = make_router(FakeProvider([], known={MODEL_A}), models=(MODEL_A, "made/up:free"))
-    assert router.models_for("generate") == [MODEL_A]
-    assert router.models_for("answer") == []
+    assert router.models_for("generate_plan") == [MODEL_A]
+    assert router.models_for("normal_answer") == []
 
 
 def chat_router(provider: LLMProvider) -> ModelRouter:
@@ -93,31 +94,31 @@ def chat_router(provider: LLMProvider) -> ModelRouter:
 
 
 def test_chosen_model_goes_first_for_chat_purposes():
-    assert chat_router(FakeProvider([])).models_for("answer", MODEL_B) == [MODEL_B, MODEL_A]
+    assert chat_router(FakeProvider([])).models_for("normal_answer", MODEL_B) == [MODEL_B, MODEL_A]
 
 
 def test_chosen_model_is_not_repeated_in_the_chain():
-    assert chat_router(FakeProvider([])).models_for("answer", MODEL_A) == [MODEL_A, MODEL_B]
+    assert chat_router(FakeProvider([])).models_for("normal_answer", MODEL_A) == [MODEL_A, MODEL_B]
 
 
 def test_chosen_model_is_ignored_for_non_chat_purposes():
     router = chat_router(FakeProvider([]))
-    assert router.models_for("generate", MODEL_B) == [MODEL_A, MODEL_B]
-    assert router.models_for("classify", MODEL_B) == [MODEL_A, MODEL_B]
+    assert router.models_for("guard", MODEL_B) == [MODEL_A, MODEL_B]
+    assert router.models_for("orchestrate", MODEL_B) == [MODEL_A, MODEL_B]
 
 
 def test_stored_id_outside_catalog_is_not_sent():
     provider = FakeProvider(["hi"], name="bedrock")
     router = chat_router(provider)
     ctx = CallContext(chat_model="old/openrouter:free")
-    assert "".join(router.stream("answer", MESSAGES, "sys", ctx)) == "hi"
+    assert "".join(router.stream("normal_answer", MESSAGES, "sys", ctx)) == "hi"
     assert provider.models == [MODEL_A]
 
 
 def test_chosen_model_failure_falls_back_to_the_chain():
     provider = FakeProvider([limited(), "from a"])
     response = chat_router(provider).invoke(
-        "answer", MESSAGES, "sys", CallContext(chat_model=MODEL_B)
+        "normal_answer", MESSAGES, "sys", CallContext(chat_model=MODEL_B)
     )
     assert response.answer == "from a"
     assert provider.models == [MODEL_B, MODEL_A]
@@ -126,14 +127,16 @@ def test_chosen_model_failure_falls_back_to_the_chain():
 def test_chosen_model_out_of_quota_stops_the_chain():
     provider = FakeProvider([capped(), "unused"])
     with pytest.raises(QuotaExhausted):
-        chat_router(provider).invoke("answer", MESSAGES, "sys", CallContext(chat_model=MODEL_B))
+        chat_router(provider).invoke(
+            "normal_answer", MESSAGES, "sys", CallContext(chat_model=MODEL_B)
+        )
     assert provider.models == [MODEL_B]
 
 
 def test_invoke_falls_back_to_next_model_on_rate_limit():
     provider = FakeProvider([limited(), "second"])
     router, sink = make_router(provider)
-    response = router.invoke("generate", MESSAGES, "sys", CallContext())
+    response = router.invoke("generate_plan", MESSAGES, "sys", CallContext())
     assert response.answer == "second"
     assert provider.models == [MODEL_A, MODEL_B]
     assert [(r.model_id, r.outcome) for r in sink.logs] == [
@@ -145,20 +148,20 @@ def test_invoke_falls_back_to_next_model_on_rate_limit():
 def test_invoke_raises_llm_unavailable_when_every_model_fails():
     router, _ = make_router(FakeProvider([down(503), down(500)]))
     with pytest.raises(LLMUnavailable):
-        router.invoke("generate", MESSAGES, "sys", CallContext())
+        router.invoke("generate_plan", MESSAGES, "sys", CallContext())
 
 
 def test_invoke_raises_llm_unavailable_when_purpose_has_no_model():
     router, _ = make_router(FakeProvider([]))
     with pytest.raises(LLMUnavailable):
-        router.invoke("answer", MESSAGES, "sys", CallContext())
+        router.invoke("normal_answer", MESSAGES, "sys", CallContext())
 
 
 def test_daily_cap_blocks_service_until_next_reset_and_raises():
     provider = FakeProvider([capped(), "unused"])
     router, sink = make_router(provider)
     with pytest.raises(QuotaExhausted) as raised:
-        router.invoke("generate", MESSAGES, "sys", CallContext())
+        router.invoke("generate_plan", MESSAGES, "sys", CallContext())
     until = datetime(2026, 11, 17, 0, 0, tzinfo=UTC)
     assert raised.value.blocked_until == until
     assert sink.blocked_until("openrouter") == until
@@ -169,7 +172,7 @@ def test_daily_cap_blocks_service_until_next_reset_and_raises():
 def test_quota_block_uses_the_provider_name():
     router, sink = make_router(FakeProvider([capped()], name="openai"))
     with pytest.raises(QuotaExhausted):
-        router.invoke("generate", MESSAGES, "sys", CallContext())
+        router.invoke("generate_plan", MESSAGES, "sys", CallContext())
     assert router.service == "openai"
     assert sink.blocked_until("openai") is not None
     assert sink.blocked_until("openrouter") is None
@@ -178,13 +181,13 @@ def test_quota_block_uses_the_provider_name():
 def test_next_reset_is_strictly_after_now_when_now_is_the_reset_hour():
     router = ModelRouter(
         llm=FakeProvider([capped()]),
-        models={"generate": [MODEL_A]},
+        models={"generate_plan": [MODEL_A]},
         sink=FakeSink(),
         reset_hour_utc=15,
         now=lambda: NOW,
     )
     with pytest.raises(QuotaExhausted) as raised:
-        router.invoke("generate", MESSAGES, "sys", CallContext())
+        router.invoke("generate_plan", MESSAGES, "sys", CallContext())
     assert raised.value.blocked_until == datetime(2026, 11, 17, 15, 0, tzinfo=UTC)
 
 
@@ -194,7 +197,7 @@ def test_active_block_raises_quota_exhausted_without_calling_provider():
     until = datetime(2026, 11, 17, 0, 0, tzinfo=UTC)
     sink.block("openrouter", until, "cap")
     with pytest.raises(QuotaExhausted) as raised:
-        router.invoke("generate", MESSAGES, "sys", CallContext())
+        router.invoke("generate_plan", MESSAGES, "sys", CallContext())
     assert raised.value.blocked_until == until
     assert provider.calls == []
 
@@ -202,7 +205,7 @@ def test_active_block_raises_quota_exhausted_without_calling_provider():
 def test_expired_block_is_ignored():
     router, sink = make_router(FakeProvider(["fine"]))
     sink.block("openrouter", datetime(2026, 11, 16, 14, 0, tzinfo=UTC), "old")
-    assert router.invoke("generate", MESSAGES, "sys", CallContext()).answer == "fine"
+    assert router.invoke("generate_plan", MESSAGES, "sys", CallContext()).answer == "fine"
 
 
 def test_budget_take_raises_after_limit_and_counts_failed_calls():
@@ -211,37 +214,37 @@ def test_budget_take_raises_after_limit_and_counts_failed_calls():
     router, _ = make_router(provider)
     ctx = CallContext(budget=budget)
     with pytest.raises(LLMUnavailable):
-        router.invoke_model(MODEL_A, "generate", MESSAGES, "sys", ctx)
+        router.invoke_model(MODEL_A, "generate_plan", MESSAGES, "sys", ctx)
     assert budget.used == 1
-    router.invoke_model(MODEL_A, "generate", MESSAGES, "sys", ctx)
+    router.invoke_model(MODEL_A, "generate_plan", MESSAGES, "sys", ctx)
     assert budget.used == 2
     with pytest.raises(LLMBudgetExceeded):
-        router.invoke_model(MODEL_A, "generate", MESSAGES, "sys", ctx)
+        router.invoke_model(MODEL_A, "generate_plan", MESSAGES, "sys", ctx)
     assert budget.used == 2
     assert len(provider.calls) == 2
 
 
 def test_router_passes_the_timeout_of_the_purpose():
     provider = FakeProvider(["a", "b"])
-    router, _ = make_router(provider, timeouts={"generate": 90.0})
-    router.invoke("generate", MESSAGES, "sys", CallContext())
-    list(router.stream("generate", MESSAGES, "sys", CallContext()))
+    router, _ = make_router(provider, timeouts={"generate_plan": 90.0})
+    router.invoke("generate_plan", MESSAGES, "sys", CallContext())
+    list(router.stream("generate_plan", MESSAGES, "sys", CallContext()))
     assert provider.timeouts == [90.0, 90.0]
 
 
 def test_purpose_without_timeout_sends_none():
     provider = FakeProvider(["a"])
     router, _ = make_router(provider)
-    router.invoke("generate", MESSAGES, "sys", CallContext())
+    router.invoke("generate_plan", MESSAGES, "sys", CallContext())
     assert provider.timeouts == [None]
 
 
 def test_every_call_is_logged_with_outcome_and_tokens():
     router, sink = make_router(FakeProvider(["hello"]))
     ids = CallContext(trip_id=None, conversation_id=None, message_id=None)
-    router.invoke("generate", MESSAGES, "sys", ids)
+    router.invoke("generate_plan", MESSAGES, "sys", ids)
     (record,) = sink.logs
-    assert (record.purpose, record.model_id, record.outcome) == ("generate", MODEL_A, "ok")
+    assert (record.purpose, record.model_id, record.outcome) == ("generate_plan", MODEL_A, "ok")
     assert (record.input_tokens, record.output_tokens) == (10, 5)
     assert record.latency_ms is not None and record.latency_ms >= 0
     assert record.error is None
@@ -250,13 +253,13 @@ def test_every_call_is_logged_with_outcome_and_tokens():
 def test_every_call_writes_one_log_line_naming_the_step_model_and_outcome(caplog):
     router, _ = make_router(FakeProvider([limited(), "second"]))
     with caplog.at_level(logging.INFO, logger="models.model_router"):
-        router.invoke("generate", MESSAGES, "secret prompt", CallContext())
+        router.invoke("generate_plan", MESSAGES, "secret prompt", CallContext())
     lines = [r.getMessage() for r in caplog.records]
     assert len(lines) == 2
     assert lines[0].startswith(
-        f"llm call generate (write the trip plan) via {MODEL_A}: rate_limited"
+        f"llm call generate_plan (write the trip plan) via {MODEL_A}: rate_limited"
     )
-    assert lines[1].startswith(f"llm call generate (write the trip plan) via {MODEL_B}: ok")
+    assert lines[1].startswith(f"llm call generate_plan (write the trip plan) via {MODEL_B}: ok")
     assert "10 in / 5 out tokens" in lines[1]
     assert caplog.records[0].levelno == logging.WARNING
     assert all("secret prompt" not in line for line in lines)
@@ -265,7 +268,7 @@ def test_every_call_writes_one_log_line_naming_the_step_model_and_outcome(caplog
 def test_failed_call_log_keeps_the_provider_error_text_without_prompt():
     router, sink = make_router(FakeProvider([down(502)]), models=(MODEL_A,))
     with pytest.raises(LLMUnavailable):
-        router.invoke("generate", MESSAGES, "secret prompt", CallContext())
+        router.invoke("generate_plan", MESSAGES, "secret prompt", CallContext())
     (record,) = sink.logs
     assert record.outcome == "provider_error"
     assert record.error == "OpenRouterDefaultError: 502 oops"
@@ -273,7 +276,7 @@ def test_failed_call_log_keeps_the_provider_error_text_without_prompt():
 
 def test_stream_yields_text_chunks():
     router, sink = make_router(FakeProvider(["a long streamed answer"]))
-    chunks = list(router.stream("generate", MESSAGES, "sys", CallContext()))
+    chunks = list(router.stream("generate_plan", MESSAGES, "sys", CallContext()))
     assert len(chunks) > 1
     assert "".join(chunks) == "a long streamed answer"
     assert [r.outcome for r in sink.logs] == ["ok"]
@@ -281,12 +284,12 @@ def test_stream_yields_text_chunks():
 
 def test_stream_falls_back_before_first_token_only():
     router, _ = make_router(FakeProvider([limited(), "from b"]))
-    assert "".join(router.stream("generate", MESSAGES, "sys", CallContext())) == "from b"
+    assert "".join(router.stream("generate_plan", MESSAGES, "sys", CallContext())) == "from b"
 
     router, sink = make_router(BrokenStream("part ", down(502)))
     seen: list[str] = []
     with pytest.raises(LLMUnavailable):
-        for chunk in router.stream("generate", MESSAGES, "sys", CallContext()):
+        for chunk in router.stream("generate_plan", MESSAGES, "sys", CallContext()):
             seen.append(chunk)
     assert seen == ["part "]
     assert [(r.model_id, r.outcome) for r in sink.logs] == [(MODEL_A, "provider_error")]
@@ -295,7 +298,7 @@ def test_stream_falls_back_before_first_token_only():
 def test_stream_daily_cap_blocks_and_raises():
     router, sink = make_router(FakeProvider([capped()]))
     with pytest.raises(QuotaExhausted):
-        list(router.stream("generate", MESSAGES, "sys", CallContext()))
+        list(router.stream("generate_plan", MESSAGES, "sys", CallContext()))
     assert sink.blocked_until("openrouter") == datetime(2026, 11, 17, 0, 0, tzinfo=UTC)
 
 
@@ -304,7 +307,7 @@ def test_model_without_json_support_falls_back_to_next_model():
     provider = FakeProvider([no_endpoints, '{"a": 1}'])
     router, sink = make_router(provider)
     json_object = {"type": "json_object"}
-    response = router.invoke("generate", MESSAGES, "sys", CallContext(), json_object)
+    response = router.invoke("generate_plan", MESSAGES, "sys", CallContext(), json_object)
     assert response.answer == '{"a": 1}'
     assert provider.formats == [json_object, json_object]
     assert [(r.model_id, r.outcome) for r in sink.logs] == [

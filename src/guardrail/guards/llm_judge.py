@@ -30,7 +30,7 @@ CONTEXT_NOTE = (
 
 
 class LlmJudgeParams(CommonParams):
-    # None: the router's guard chain (CLASSIFIER_MODELS) with fallback; a model id calls only it
+    # None: the router's guard model (GUARD_MODEL); a model id calls only it
     model: str | None = None
     categories: list[str] = Field(min_length=1)
     threshold: float = Field(ge=0, le=1)

@@ -129,7 +129,7 @@ def propose_edit(
 
     return call_json(
         router,
-        "edit",
+        "edit_plan",
         system,
         [{"role": "user", "content": content}],
         PlanEdit,

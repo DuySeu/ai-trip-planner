@@ -242,7 +242,14 @@ export interface SuggestionCard {
   source_ids: number[];
 }
 
-// One hotel from a booking-site search; the server sets url from the source
+// A booking or ticket site's search, filled by the server with the place, dates and travellers
+export interface BookingLink {
+  site: string;
+  url: string;
+}
+
+// One hotel from a booking-site search; the server sets url from the source and links to this
+// hotel on booking sites for the searched dates (absent on messages saved before links existed)
 export interface HotelCard {
   name: string;
   area: string;
@@ -252,6 +259,7 @@ export interface HotelCard {
   highlights: string[];
   source_id: number;
   url: string;
+  links?: BookingLink[];
 }
 
 // One ticket option from a search; the server sets url from the source
@@ -278,9 +286,16 @@ export interface FlightDates {
 }
 
 // The structured part of an assistant message, by intent; see docs/api.md
+// One source of a web answer; the answer text cites it as [n]
+export interface CitedSource {
+  n: number;
+  title: string | null;
+  url: string;
+}
 export interface AdviceMeta {
   clarify?: boolean;
   searched?: boolean;
+  sources?: CitedSource[];
 }
 export interface QuestionnaireMeta {
   kind: "questionnaire";
@@ -295,8 +310,8 @@ export interface SuggestionsMeta {
 }
 export type BookingMeta =
   | { kind: BookingKind; status: "need_dates" | "done"; query: string }
-  | { kind: "hotel"; status: "results"; query: string; dates: HotelDates | null; cards: HotelCard[] }
-  | { kind: "flight"; status: "results"; query: string; dates: FlightDates | null; cards: FlightCard[] };
+  | { kind: "hotel"; status: "results"; query: string; dates: HotelDates | null; cards: HotelCard[]; links?: BookingLink[] }
+  | { kind: "flight"; status: "results"; query: string; dates: FlightDates | null; cards: FlightCard[]; links?: BookingLink[] };
 export interface TripFormMeta {
   status: "open" | "created" | "canceled";
   draft: RequestDraft;
@@ -318,7 +333,7 @@ export interface Conversation {
   user_id: string;
   title: string | null;
   request_draft: RequestDraft | null;
-  // The picked chat model; null is "Auto" (CHAT_MODELS on the server)
+  // The picked chat model; null is "Auto" (CHAT_MODEL on the server)
   chat_model: string | null;
   created_at: string;
   updated_at: string;

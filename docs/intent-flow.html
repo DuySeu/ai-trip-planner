@@ -118,7 +118,7 @@
 <body>
 <header>
   <h1>Luồng intent qua Orchestrator Agent</h1>
-  <p class="hint">Rê chuột vào một block Intent Input bên trái để xem cả luồng của intent đó; bấm để ghim, bấm lần nữa để bỏ ghim. Các bước trong một luồng chạy tuần tự, mỗi tin nhắn chỉ chạy 1 sub-agent.</p>
+  <p class="hint">Rê chuột vào một block Intent Input bên trái để xem cả luồng của intent đó; bấm để ghim, bấm lần nữa để bỏ ghim. Các bước trong một luồng chạy tuần tự, mỗi tin nhắn chỉ chạy 1 flow.</p>
 </header>
 <main>
   <div class="canvas"><svg id="diagram" viewBox="0 -6 1360 966" role="img" aria-label="Sơ đồ luồng intent"></svg></div>
@@ -137,8 +137,8 @@
   const FLOWS = [
     { id: "blocked", name: "guard chặn", intent: "advice (blocked)", color: "#d81b60", example: "\"Viết code Python giúp tôi\"" },
     { id: "clarify", name: "clarify", intent: "advice (clarify)", color: "#9e9d24", example: "câu hỏi Orchestrator không hiểu" },
-    { id: "advice", name: "advice", intent: "advice", color: "#1e88e5", example: "\"Ngày 2 đi những đâu?\"" },
-    { id: "web", name: "web_lookup", intent: "advice (searched)", color: "#00acc1", example: "\"Tháng 7 Đà Nẵng có lễ hội gì?\"" },
+    { id: "advice", name: "normal_answer", intent: "advice", color: "#1e88e5", example: "\"xin chào\", \"Ngày 2 đi những đâu?\"" },
+    { id: "web", name: "advice", intent: "advice (searched)", color: "#00acc1", example: "\"Đi biển nên mang gì?\"" },
     { id: "discover", name: "discover", intent: "discover", color: "#43a047", example: "\"Tôi muốn đi du lịch biển\"" },
     { id: "hotel", name: "hotel_search", intent: "booking_search", color: "#fb8c00", example: "\"Khách sạn 4 sao Đà Nẵng giá?\"" },
     { id: "flight", name: "flight_search", intent: "booking_search", color: "#8d6e63", example: "\"Vé máy bay Hà Nội đi Đà Nẵng\"" },
@@ -151,16 +151,16 @@
   // Intent Input blocks, one per flow
   FLOWS.forEach((f, i) => node("in-" + f.id, 20, 60 + i * 78, 210, 62, f.name, f.example, "intent"));
   node("guard", 300, 250, 150, 200, "Guardrail", "denylist + LLM judge", "core");
-  node("orch", 510, 250, 160, 200, "Orchestrator Agent", "chọn 1 / 7 sub-agent", "core");
+  node("orch", 510, 250, 160, 200, "Orchestrator Agent", "chọn 1 / 7 flow", "core");
   const AG = [
     ["fixed", "Fixed reply", "câu cố định"],
-    ["advice", "Advice Agent", "plan / kiến thức chung"],
-    ["web", "Web Lookup Agent", "trả lời từ web search"],
-    ["discover", "Discover Agent", "hỏi nhu cầu, gợi ý"],
-    ["hotel", "Hotel Search Agent", "tìm khách sạn"],
-    ["flight", "Flight Search Agent", "tìm vé máy bay, tàu, xe"],
-    ["create", "Create Trip Agent", "điền sẵn form trip"],
-    ["edit", "Edit Plan Agent", "sửa plan trip đang mở"],
+    ["advice", "normal_answer", "NormalAnswerAgent, không search"],
+    ["web", "advice", "AdviceAgent, luôn search web"],
+    ["discover", "discover", "TripDraft + DestinationSuggest"],
+    ["hotel", "hotel_search", "BookingAgent.hotels"],
+    ["flight", "flight_search", "BookingAgent.flights"],
+    ["create", "create_trip", "TripDraftAgent, điền form"],
+    ["edit", "edit_plan", "plan_editor, sửa plan"],
   ];
   AG.forEach(([id, l, s], i) => node("ag-" + id, 760, 70 + i * 92, 200, 62, l, s, "agent"));
   node("llm", 1120, 60, 200, 210, "LLM call", "OpenRouter, theo purpose", "ext");
@@ -176,7 +176,7 @@
     ["2", "in", "guard", "Guardrail: denylist, rồi LLM judge"],
     ["3", "guard", "llm", "LLM call (guard): lạc đề, injection, độc hại?"],
     ["4", "guard", "orch", "Guardrail cho qua"],
-    ["5", "orch", "llm", "LLM call (classify): chọn sub-agent"],
+    ["5", "orch", "llm", "LLM call (orchestrate): chọn flow"],
     ["6", "orch", agent, "Orchestrator chọn " + N[agent].label + ", chỉ chạy bước đầu"],
   ];
   const STEPS = {
@@ -197,27 +197,27 @@
     advice: [
       ...P("ag-advice"),
       ["7", "ag-advice", "pg", "Postgres: đọc trip, plan, draft"],
-      ["8", "ag-advice", "llm", "LLM call (answer): trả lời, stream"],
+      ["8", "ag-advice", "llm", "LLM call (normal_answer): trả lời từ plan hoặc kiến thức chung, stream"],
       ["9", "ag-advice", "pg", "Postgres: lưu reply advice"],
       ["10", "ag-advice", "resp", "Response: text"],
     ],
     web: [
       ...P("ag-web"),
-      ["7", "ag-web", "tavily", "Tavily: web search, không có kết quả thì thử lại 1 lần"],
+      ["7", "ag-web", "tavily", "Tavily: luôn search với query Orchestrator viết, không có kết quả thì thử lại 1 lần"],
       ["8", "ag-web", "pg", "Postgres: lưu sources"],
-      ["9", "tavily", "llm", "LLM call (answer): kết quả search vào prompt, rồi mới gọi"],
-      ["10", "ag-web", "pg", "Postgres: lưu reply advice, searched"],
-      ["11", "ag-web", "resp", "Response: text kèm nguồn"],
+      ["9", "tavily", "llm", "LLM call (advice): kết quả search đánh số n vào prompt, model trích [n]"],
+      ["10", "ag-web", "pg", "Postgres: lưu reply advice, searched + sources (n, title, url)"],
+      ["11", "ag-web", "resp", "Response: text có [n], UI nối [n] với link trong metadata.sources"],
     ],
     discover: [
       ...P("ag-discover"),
-      ["7", "ag-discover", "llm", "LLM call (discover): đọc chat thành draft"],
+      ["7", "ag-discover", "llm", "LLM call (trip_draft): đọc chat thành draft"],
       ["8", "ag-discover", "pg", "Postgres: lưu draft, tìm thẻ hỏi đang mở"],
       ["9A", "ag-discover", "pg", "Draft thiếu: lưu thẻ hỏi 6 bước"],
       ["10A", "ag-discover", "resp", "Response: thẻ hỏi nhu cầu, dừng"],
       ["9B", "ag-discover", "tavily", "Draft đủ: 3 search điểm đến, lần lượt"],
       ["10B", "ag-discover", "pg", "Postgres: lưu sources"],
-      ["11B", "tavily", "llm", "LLM call (suggest): gợi ý điểm đến từ kết quả search"],
+      ["11B", "tavily", "llm", "LLM call (suggest_destinations): gợi ý điểm đến từ kết quả search"],
       ["12B", "ag-discover", "pg", "Postgres: lưu draft, reply discover"],
       ["13B", "ag-discover", "resp", "Response: text + thẻ gợi ý"],
     ],
@@ -228,9 +228,9 @@
       ["9A", "ag-hotel", "resp", "Response: thẻ chọn ngày, dừng (không search)"],
       ["8B", "ag-hotel", "tavily", "Có ngày: search khách sạn theo tháng"],
       ["9B", "ag-hotel", "pg", "Postgres: lưu sources, ngày vào draft"],
-      ["10B", "tavily", "llm", "LLM call (answer, JSON): text + thẻ từ kết quả search"],
+      ["10B", "tavily", "llm", "LLM call (hotel_options, JSON): text + thẻ từ kết quả search"],
       ["11B", "ag-hotel", "pg", "Postgres: lưu reply booking_search"],
-      ["12B", "ag-hotel", "resp", "Response: text + thẻ khách sạn (URL do code gắn)"],
+      ["12B", "ag-hotel", "resp", "Response: text + thẻ khách sạn + link Booking.com / Agoda đúng ngày (URL do code gắn)"],
     ],
     flight: [
       ...P("ag-flight"),
@@ -239,14 +239,14 @@
       ["9A", "ag-flight", "resp", "Response: thẻ chọn ngày, dừng (không search)"],
       ["8B", "ag-flight", "tavily", "Có ngày: search vé theo tháng"],
       ["9B", "ag-flight", "pg", "Postgres: lưu sources"],
-      ["10B", "tavily", "llm", "LLM call (answer, JSON): text + thẻ từ kết quả search"],
+      ["10B", "tavily", "llm", "LLM call (flight_options, JSON): text + thẻ từ kết quả search"],
       ["11B", "ag-flight", "pg", "Postgres: lưu nơi đi người dùng nói, reply booking_search"],
-      ["12B", "ag-flight", "resp", "Response: text + thẻ vé"],
+      ["12B", "ag-flight", "resp", "Response: text + thẻ vé + link Google Flights / Skyscanner đúng ngày (URL do code gắn)"],
     ],
     create: [
       ...P("ag-create"),
       ["7", "ag-create", "pg", "Postgres: đọc draft, 10 tin gần nhất"],
-      ["8", "ag-create", "llm", "LLM call (discover): trích thông tin trip"],
+      ["8", "ag-create", "llm", "LLM call (trip_draft): trích thông tin trip"],
       ["9", "ag-create", "geo", "Open-Meteo: tọa độ điểm đến"],
       ["10", "ag-create", "pg", "Postgres: lưu draft, form trip (open)"],
       ["11", "ag-create", "resp", "Response: form điền sẵn; Create gọi POST /trips"],
@@ -254,7 +254,7 @@
     edit: [
       ...P("ag-edit"),
       ["7", "ag-edit", "pg", "Postgres: đang re-plan thì trả 409; chưa mở trip thì nhắc mở"],
-      ["8", "ag-edit", "llm", "LLM call (edit, JSON): đề xuất thay đổi"],
+      ["8", "ag-edit", "llm", "LLM call (edit_plan, JSON): đề xuất thay đổi"],
       ["9A", "ag-edit", "pg", "Đổi ngày, số người, nơi đi: tạo job re-plan"],
       ["10A", "pg", "worker", "Worker: lease job, lên plan mới, ghi vào trip"],
       ["9B", "ag-edit", "pg", "Sửa item: kiểm tra luật, budget, lưu plan theo plan_revision"],
@@ -266,7 +266,7 @@
       ["2", "ag-discover", "pg", "Postgres: đóng thẻ hỏi nhu cầu, đọc draft"],
       ["3", "ag-discover", "tavily", "Tavily: 3 search điểm đến, lần lượt"],
       ["4", "ag-discover", "pg", "Postgres: lưu sources"],
-      ["5", "tavily", "llm", "LLM call (suggest): gợi ý điểm đến"],
+      ["5", "tavily", "llm", "LLM call (suggest_destinations): gợi ý điểm đến"],
       ["6", "ag-discover", "pg", "Postgres: lưu reply; lỗi trước khi có text thì mở lại thẻ"],
       ["7", "ag-discover", "resp", "Response: text + thẻ gợi ý"],
     ],
@@ -277,8 +277,8 @@
       ["2", "ag-flight", "pg", null],
       ["3", "ag-hotel", "tavily", "Tavily: search theo ngày đã chọn"],
       ["3", "ag-flight", "tavily", null],
-      ["4", "tavily", "llm", "LLM call (answer, JSON): text + thẻ"],
-      ["5", "ag-hotel", "resp", "Response: text + thẻ khách sạn / vé; reply lưu vào Postgres"],
+      ["4", "tavily", "llm", "LLM call (hotel_options / flight_options, JSON): text + thẻ"],
+      ["5", "ag-hotel", "resp", "Response: text + thẻ khách sạn / vé + link đặt chỗ đúng ngày; reply lưu vào Postgres"],
       ["5", "ag-flight", "resp", null],
     ],
   };
@@ -315,7 +315,7 @@
   FLOWS.forEach((f) => marker("arrow-" + f.id, f.color));
 
   // Column titles
-  [["Intent Input", 20], ["Guardrail", 300], ["Orchestrator", 510], ["Sub-agents", 760], ["Service", 1120]].forEach(([t, x]) => {
+  [["Intent Input", 20], ["Guardrail", 300], ["Orchestrator", 510], ["Flows", 760], ["Service", 1120]].forEach(([t, x]) => {
     const tt = el("text", { x, y: 50, class: "col-title" }, svg);
     tt.textContent = t;
   });
@@ -358,7 +358,7 @@
   for (const e of EDGES.values()) {
     const [x0, y0] = e.p0, [x1, y1] = e.p1;
     if (e.to === "llm" && (e.from === "guard" || e.from === "orch")) {
-      // Over the top of the sub-agent column, then down into the LLM block
+      // Over the top of the flow column, then down into the LLM block
       const ly = lanes[e.from];
       e.d = `M${x0},${y0} V${ly + 8} Q${x0},${ly} ${x0 + 8},${ly} H${x1 - 8} Q${x1},${ly} ${x1},${ly + 8} V${y1}`;
       e.mid = [(x0 + x1) / 2, ly];

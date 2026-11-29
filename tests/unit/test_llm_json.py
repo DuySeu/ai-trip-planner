@@ -28,7 +28,7 @@ class Answer(BaseModel):
 def make_router(provider: FakeProvider, models: Sequence[str] = (MODEL_A,)) -> ModelRouter:
     return ModelRouter(
         llm=provider,
-        models={"generate": list(models), "repair": list(models)},
+        models={"generate_plan": list(models), "repair": list(models)},
         sink=FakeSink(),
         reset_hour_utc=0,
         now=lambda: datetime(2026, 11, 16, 15, 0, tzinfo=UTC),
@@ -36,7 +36,7 @@ def make_router(provider: FakeProvider, models: Sequence[str] = (MODEL_A,)) -> M
 
 
 def run(router: ModelRouter, check=None, ctx: CallContext = CTX):
-    return call_json(router, "generate", "sys", MESSAGES, Answer, check, ctx)
+    return call_json(router, "generate_plan", "sys", MESSAGES, Answer, check, ctx)
 
 
 def test_extracts_json_inside_fences_and_after_prose():
@@ -132,7 +132,7 @@ class Reply(BaseModel):
 def test_call_json_asks_for_the_prompt_schema_without_fields_set_by_code():
     provider = FakeProvider(['{"items": [{"name": "x"}]}'])
     call_json(
-        make_router(provider), "generate", "sys", MESSAGES, Reply, None, CTX, {"Item": {"id"}}
+        make_router(provider), "generate_plan", "sys", MESSAGES, Reply, None, CTX, {"Item": {"id"}}
     )
     response_format = provider.formats[0]
     assert response_format is not None
@@ -156,11 +156,11 @@ def test_repair_call_keeps_the_timeout_of_the_original_purpose():
     provider = FakeProvider(['{"a": "x"}', '{"a": 1}'])
     router = ModelRouter(
         llm=provider,
-        models={"suggest": [MODEL_A], "repair": [MODEL_A]},
+        models={"suggest_destinations": [MODEL_A], "repair": [MODEL_A]},
         sink=FakeSink(),
         reset_hour_utc=0,
         now=lambda: datetime(2026, 11, 16, 15, 0, tzinfo=UTC),
-        timeouts={"suggest": 30.0, "repair": 90.0},
+        timeouts={"suggest_destinations": 30.0, "repair": 90.0},
     )
-    call_json(router, "suggest", "sys", MESSAGES, Answer, None, CTX)
+    call_json(router, "suggest_destinations", "sys", MESSAGES, Answer, None, CTX)
     assert provider.timeouts == [30.0, 30.0]

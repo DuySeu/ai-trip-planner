@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import datetime
+from typing import get_args
 
 from psycopg_pool import ConnectionPool
 
@@ -16,7 +17,7 @@ from models.model_router import ModelRouter, Purpose
 from models.provider import BedrockProvider, OpenAIProvider, OpenRouterProvider
 
 # Purposes that write or fix a whole plan get the planner timeout; the rest get the chat timeout
-PLANNER_PURPOSES: frozenset[Purpose] = frozenset({"generate", "repair", "edit"})
+PLANNER_PURPOSES: frozenset[Purpose] = frozenset({"generate_plan", "repair", "edit_plan"})
 
 
 # The one provider of the process, picked by LLM_PROVIDER (load_settings checked the value and key)
@@ -39,15 +40,13 @@ def build_llm(settings: Settings) -> LLMProvider:
 def build_router(
     settings: Settings, pool: ConnectionPool, now: Callable[[], datetime]
 ) -> ModelRouter:
-    models: dict[Purpose, tuple[str, ...]] = {
-        "generate": settings.planner_models,
-        "repair": settings.planner_models,
-        "edit": settings.planner_models,
-        "classify": settings.classifier_models,
-        "answer": settings.chat_models,
-        "discover": settings.chat_models,
-        "suggest": settings.chat_models,
-        "guard": settings.classifier_models,
+    # GUARD_MODEL and ORCHESTRATOR_MODEL feed one purpose each; CHAT_MODEL feeds the rest
+    models: dict[Purpose, tuple[str, ...]] = dict.fromkeys(
+        get_args(Purpose), (settings.chat_model,)
+    )
+    models |= {
+        "guard": (settings.guard_model,),
+        "orchestrate": (settings.orchestrator_model,),
         "embed": settings.embedding_models,
     }
     timeouts: dict[Purpose, float] = {

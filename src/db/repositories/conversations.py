@@ -27,7 +27,7 @@ class ConversationRow:
     request_draft: dict[str, Any] | None
     created_at: datetime
     updated_at: datetime
-    # The visitor's chosen chat model; None uses the CHAT_MODELS chain
+    # The visitor's chosen chat model; None uses CHAT_MODEL
     chat_model: str | None
 
 

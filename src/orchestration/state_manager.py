@@ -33,7 +33,7 @@ MAX_TRIPS_IN_CONTEXT = 20
 BUDGET_STYLES = ("budget", "luxury")
 
 
-# A message that answers a card instead of going through the router: suggest from a questionnaire
+# A message that answers a card instead of going through the orchestrator: suggest from a questionnaire
 # card, or search with the dates chosen on a booking card
 @dataclass(frozen=True)
 class FollowUp:

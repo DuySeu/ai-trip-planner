@@ -20,7 +20,7 @@ def list_models(deps: Deps) -> ApiResponse[ModelsOut]:
         success=True,
         data=ModelsOut(
             provider=provider,
-            default_model=default_chat_model(provider, deps.settings.chat_models),
+            default_model=default_chat_model(provider, deps.settings.chat_model),
             models=[ModelOut(id=i, label=label) for i, label in chat_models_for(provider).items()],
         ),
     )

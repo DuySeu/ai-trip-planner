@@ -24,7 +24,7 @@ CTX = CallContext()
 def make_router(provider: FakeProvider) -> ModelRouter:
     return ModelRouter(
         llm=provider,
-        models={"edit": [MODEL], "repair": [MODEL]},
+        models={"edit_plan": [MODEL], "repair": [MODEL]},
         sink=FakeSink(),
         reset_hour_utc=0,
         now=lambda: datetime(2026, 11, 16, 15, 0, tzinfo=UTC),

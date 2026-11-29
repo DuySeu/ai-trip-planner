@@ -32,10 +32,12 @@ class HotelCard(_Frozen):
     source_id: int
 
 
-# The model's answer: a short reply and the hotel cards
+# The model's answer: a short reply, the hotel cards, and the city or area the visitor wants to
+# stay in ("" when unknown); code puts that place in the links to booking sites
 class HotelOptionsReply(_Frozen):
     reply: str = Field(min_length=1)
     cards: tuple[HotelCard, ...] = ()
+    place: str = Field(default="", max_length=200)
 
 
 # The cards to show, as JSON with their source url: unknown sources dropped, priced cards first

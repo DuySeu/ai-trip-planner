@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from pathlib import Path
 
 from core import constants
@@ -34,7 +34,7 @@ def chat_models_for(provider: str) -> Mapping[str, str]:
     return CATALOG.get(provider, {})
 
 
-# The model "Auto" stands for: the first CHAT_MODELS id in the catalog, else the first catalog id
-def default_chat_model(provider: str, chat_models: Sequence[str]) -> str | None:
+# The model "Auto" stands for: CHAT_MODEL when the catalog has it, else the first catalog id
+def default_chat_model(provider: str, chat_model: str) -> str | None:
     catalog = chat_models_for(provider)
-    return next((m for m in chat_models if m in catalog), next(iter(catalog), None))
+    return chat_model if chat_model in catalog else next(iter(catalog), None)

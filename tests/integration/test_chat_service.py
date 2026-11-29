@@ -25,8 +25,8 @@ from domain.booking import BookingDates
 from models.llm_factory import ProviderCallError
 from models.model_router import ModelRouter
 from orchestration.events import ChatEvent, to_sse
-from orchestration.guard_turn import GUARDRAIL_CONFIG as GUARDRAIL
-from orchestration.guard_turn import OFF_TOPIC
+from orchestration.guard import GUARDRAIL_CONFIG as GUARDRAIL
+from orchestration.guard import OFF_TOPIC
 from orchestration.orchestrator import ChatDeps, stream_reply
 from orchestration.state_manager import FollowUp, prepare_message
 from service.tavily.search import SearchHit
@@ -41,14 +41,25 @@ ENV = {
     "DB_NAME": "n",
     "OPENROUTER_API_KEY": "k",
     "TAVILY_API_KEY": "k",
-    "PLANNER_MODELS": MODEL,
-    "CHAT_MODELS": MODEL,
-    "CLASSIFIER_MODELS": MODEL,
+    "GUARD_MODEL": MODEL,
+    "ORCHESTRATOR_MODEL": MODEL,
+    "CHAT_MODEL": MODEL,
     "DAILY_LLM_CEILING_NEW_TRIPS": "10",
     "DAILY_LLM_CEILING_CHAT": "20",
     "DAILY_TAVILY_CEILING": "10",
 }
-PURPOSES = ("classify", "edit", "repair", "answer", "discover", "suggest", "guard")
+PURPOSES = (
+    "orchestrate",
+    "guard",
+    "trip_draft",
+    "suggest_destinations",
+    "normal_answer",
+    "advice",
+    "hotel_options",
+    "flight_options",
+    "edit_plan",
+    "repair",
+)
 ANSWER = "The stay is near the lake, so you can walk to the market."
 HITS = [SearchHit("Train guide", "https://example.com/t", "The night bus costs 350000 VND.")]
 
@@ -165,7 +176,7 @@ def spoken(events: Sequence[ChatEvent]) -> str:
 def test_question_streams_answer_and_saves_both_messages(
     db_pool, db_conn, conversation, ready_trip
 ):
-    rig = Rig(db_pool, [route("advice"), ANSWER])
+    rig = Rig(db_pool, [route("normal_answer"), ANSWER])
     events = rig.say(conversation.id, "Where is the stay?", ready_trip, ready_trip.plan_revision)
 
     assert spoken(events) == ANSWER
@@ -184,14 +195,14 @@ def test_question_streams_answer_and_saves_both_messages(
 def test_chat_turn_calls_the_conversations_model_first(db_pool, db_conn, user):
     chosen = ModelId.PARTICLE_1
     conversation = create_conversation(db_conn, user.id, None, chosen)
-    rig = Rig(db_pool, [route("advice"), ANSWER], chat_choices=frozenset({MODEL, chosen}))
+    rig = Rig(db_pool, [route("normal_answer"), ANSWER], chat_choices=frozenset({MODEL, chosen}))
     assert spoken(rig.say(conversation.id, "What should I pack for Sapa?")) == ANSWER
-    # The classifier keeps CLASSIFIER_MODELS; the answer goes to the chosen model
+    # The orchestrator keeps ORCHESTRATOR_MODEL; the answer goes to the chosen model
     assert rig.provider.models == [MODEL, chosen]
 
 
 def test_question_without_open_trip_gets_travel_advice(db_pool, db_conn, conversation):
-    rig = Rig(db_pool, [route("advice"), "Bring a light jacket."])
+    rig = Rig(db_pool, [route("normal_answer"), "Bring a light jacket."])
     events = rig.say(conversation.id, "What should I pack for Sapa?")
     assert spoken(events) == "Bring a light jacket."
     assert "<plan>" not in rig.provider.calls[1][0][0]["content"]
@@ -199,22 +210,42 @@ def test_question_without_open_trip_gets_travel_advice(db_pool, db_conn, convers
     assert (last.intent, last.metadata) == ("advice", None)
 
 
-def test_unknown_agent_from_router_falls_back_to_advice(db_pool, db_conn, conversation, caplog):
-    # An agent of the old catalog fails the check, the repair names it again, the router gives up
-    old = route("discover_ask")
+def test_unknown_flow_from_orchestrator_falls_back_to_normal_answer(
+    db_pool, db_conn, conversation, caplog
+):
+    # A flow of the old catalog fails the check, the repair names it again, the orchestrator gives up
+    old = route("web_lookup")
     rig = Rig(db_pool, [old, old, "Try Hue in spring."])
     with caplog.at_level(logging.INFO, logger="orchestration.orchestrator"):
         events = rig.say(conversation.id, "Where should I go?")
     assert spoken(events) == "Try Hue in spring."
+    assert rig.search.calls == []
     assert recent_messages(db_conn, conversation.id, 2)[-1].intent == "advice"
-    assert "chat flow: advice (classifier picked none, fallback)" in caplog.text
+    assert "chat flow: normal_answer (classifier picked none, fallback)" in caplog.text
+
+
+def test_normal_answer_never_searches_even_without_a_plan(db_pool, db_conn, conversation):
+    rig = Rig(db_pool, [route("normal_answer"), "Xin chào! Mình giúp gì được cho bạn?"])
+    events = rig.say(conversation.id, "xin chào")
+    assert spoken(events) == "Xin chào! Mình giúp gì được cho bạn?"
+    assert rig.search.calls == []
+    last = recent_messages(db_conn, conversation.id, 2)[-1]
+    assert (last.intent, last.metadata) == ("advice", None)
+
+
+def test_advice_searches_with_the_task_even_for_a_general_tip(db_pool, db_conn, conversation):
+    rig = Rig(db_pool, [route("advice", "đi biển nên mang gì"), "Mang kem chống nắng [1]."])
+    rig.say(conversation.id, "đi biển nên mang gì?")
+    assert rig.search.calls == ["đi biển nên mang gì"]
+    last = recent_messages(db_conn, conversation.id, 2)[-1]
+    assert last.intent == "advice" and last.metadata["searched"] is True
 
 
 def test_routing_logs_the_chosen_flow_and_the_reason(db_pool, conversation, caplog):
-    rig = Rig(db_pool, [route("web_lookup"), "Bring a light jacket."])
+    rig = Rig(db_pool, [route("advice"), "Bring a light jacket."])
     with caplog.at_level(logging.INFO, logger="orchestration.orchestrator"):
         rig.say(conversation.id, "What should I pack for Sapa?")
-    assert "chat flow: web_lookup (classifier picked web_lookup, routed): fits" in caplog.text
+    assert "chat flow: advice (classifier picked advice, routed): fits" in caplog.text
 
 
 def test_trip_of_another_user_raises_not_found_before_streaming(
@@ -273,15 +304,15 @@ def test_edit_without_open_trip_answers_a_vietnamese_message_in_vietnamese(db_po
 
 
 def test_llm_calls_carry_the_user_message_id(db_pool, db_conn, conversation, ready_trip):
-    rig = Rig(db_pool, [route("advice"), ANSWER], sink=DbCallSink(db_pool))
+    rig = Rig(db_pool, [route("normal_answer"), ANSWER], sink=DbCallSink(db_pool))
     rig.say(conversation.id, "Where is the stay?", ready_trip, ready_trip.plan_revision)
     user_message = recent_messages(db_conn, conversation.id, 2)[0]
     rows = db_conn.execute(
         "SELECT purpose, trip_id, conversation_id, message_id FROM llm_calls ORDER BY id"
     ).fetchall()
     assert rows == [
-        ("classify", ready_trip.id, conversation.id, user_message.id),
-        ("answer", ready_trip.id, conversation.id, user_message.id),
+        ("orchestrate", ready_trip.id, conversation.id, user_message.id),
+        ("normal_answer", ready_trip.id, conversation.id, user_message.id),
     ]
 
 
@@ -350,7 +381,7 @@ def test_update_request_with_invalid_dates_queues_nothing(
 
 def test_research_searches_once_with_router_task_text(db_pool, db_conn, conversation, ready_trip):
     task = "train or bus Da Lat to Nha Trang, 4 people, 21 Dec"
-    rig = Rig(db_pool, [route("web_lookup", task), "The night bus costs about 350000 VND."])
+    rig = Rig(db_pool, [route("advice", task), "The night bus costs about 350000 VND."])
     events = rig.say(conversation.id, "Bus or train to Nha Trang?", ready_trip, 1)
 
     assert rig.search.calls == [task]
@@ -358,20 +389,28 @@ def test_research_searches_once_with_router_task_text(db_pool, db_conn, conversa
     assert "350000" in spoken(events)
     saved = [s for s in sources_for_trip(db_conn, ready_trip.id) if s.kind == "chat"]
     assert [(s.title, s.url) for s in saved] == [("Train guide", "https://example.com/t")]
-    assert "Train guide" in rig.provider.calls[1][0][0]["content"]
+    assert '<result n="1" title="Train guide"' in rig.provider.calls[1][0][0]["content"]
     last = recent_messages(db_conn, conversation.id, 2)[-1]
-    assert (last.intent, last.metadata) == ("advice", {"searched": True})
+    source = {"n": 1, "title": "Train guide", "url": "https://example.com/t"}
+    assert (last.intent, last.metadata) == ("advice", {"searched": True, "sources": [source]})
+
+
+def test_research_with_no_hits_saves_empty_sources(db_pool, db_conn, conversation):
+    rig = Rig(db_pool, [route("advice", "festival"), "Nothing new."], FakeSearch(default=[]))
+    rig.say(conversation.id, "Festival?")
+    last = recent_messages(db_conn, conversation.id, 2)[-1]
+    assert last.metadata == {"searched": True, "sources": []}
 
 
 def test_research_searches_again_only_when_first_search_is_empty(db_pool, conversation):
     search = FakeSearch({"cheap stay": []}, default=HITS)
-    rig = Rig(db_pool, [route("web_lookup", "cheap stay"), "Try the old town."], search)
+    rig = Rig(db_pool, [route("advice", "cheap stay"), "Try the old town."], search)
     rig.say(conversation.id, "Cheap stay?")
     assert search.calls == ["cheap stay", "cheap stay travel guide"]
 
 
 def test_research_without_trip_keeps_hits_on_the_conversation(db_pool, db_conn, conversation):
-    rig = Rig(db_pool, [route("web_lookup", "visa for Japan"), "Check the embassy."])
+    rig = Rig(db_pool, [route("advice", "visa for Japan"), "Check the embassy."])
     rig.say(conversation.id, "Visa for Japan?")
     row = db_conn.execute("SELECT kind, trip_id, conversation_id FROM research_results").fetchall()
     assert row == [("chat", None, conversation.id)]
@@ -816,7 +855,7 @@ def test_router_clarification_is_advice_with_clarify_flag(db_pool, db_conn, conv
 def test_closing_stream_after_first_token_still_saves_assistant_message(
     db_pool, db_conn, conversation, ready_trip
 ):
-    rig = Rig(db_pool, [route("advice"), ANSWER])
+    rig = Rig(db_pool, [route("normal_answer"), ANSWER])
     with db_pool.connection() as conn:
         turn = prepare_message(conn, conversation.id, "Where?", ready_trip.id, 1)
     events = stream_reply(turn, rig.deps)
@@ -872,7 +911,7 @@ def test_no_database_connection_is_held_while_waiting_for_the_model(
     db_pool, db_conn, conversation, ready_trip
 ):
     db_pool.wait()
-    watcher = Watcher([route("advice"), ANSWER], db_pool)
+    watcher = Watcher([route("normal_answer"), ANSWER], db_pool)
     rig = Rig(db_pool, [], provider=watcher)
     with db_pool.connection() as conn:
         turn = prepare_message(conn, conversation.id, "Where?", ready_trip.id, 1)
@@ -929,7 +968,9 @@ def test_off_topic_message_is_blocked_before_the_router(db_pool, db_conn, conver
 
 
 def test_travel_question_passes_the_guard_and_is_routed(db_pool, db_conn, conversation):
-    rig = Rig(db_pool, [judge(0.02), route("advice"), "Bring a light jacket."], guardrail=GUARDRAIL)
+    rig = Rig(
+        db_pool, [judge(0.02), route("normal_answer"), "Bring a light jacket."], guardrail=GUARDRAIL
+    )
     events = rig.say(conversation.id, "What should I pack for Sapa?")
 
     assert spoken(events) == "Bring a light jacket."
@@ -947,7 +988,7 @@ def test_guard_sees_the_last_turns_so_a_short_reply_reads_in_context(
     add_message(
         db_conn, conversation.id, "assistant", "Bạn muốn mình lên plan luôn không?", "advice"
     )
-    rig = Rig(db_pool, [judge(0.0), route("advice"), "Ok."], guardrail=GUARDRAIL)
+    rig = Rig(db_pool, [judge(0.0), route("normal_answer"), "Ok."], guardrail=GUARDRAIL)
     rig.say(conversation.id, "có")
 
     judged = rig.provider.calls[0][0][0]["content"]
@@ -967,7 +1008,9 @@ def test_denylisted_message_is_blocked_without_a_model_call(db_pool, db_conn, co
 
 
 def test_guard_failure_lets_the_message_through(db_pool, conversation):
-    rig = Rig(db_pool, ["not json", route("advice"), "Try Hue in spring."], guardrail=GUARDRAIL)
+    rig = Rig(
+        db_pool, ["not json", route("normal_answer"), "Try Hue in spring."], guardrail=GUARDRAIL
+    )
     events = rig.say(conversation.id, "Where should I go in March?")
     assert spoken(events) == "Try Hue in spring."
 
@@ -983,7 +1026,7 @@ def test_card_follow_up_skips_the_guard(db_pool, db_conn, conversation):
 
 
 def test_travel_advice_prompt_has_current_city(db_pool, conversation):
-    rig = Rig(db_pool, [route("advice"), "Đi Hội An nhé."])
+    rig = Rig(db_pool, [route("normal_answer"), "Đi Hội An nhé."])
     rig.say(conversation.id, "Cuối tuần đi đâu gần?", default_origin="Đà Nẵng")
     assert (
         "<visitor>\nstarting_point: Đà Nẵng\n</visitor>" in rig.provider.calls[1][0][0]["content"]
@@ -994,7 +1037,7 @@ def test_travel_advice_prefers_the_draft_origin_over_the_current_city(
     db_pool, db_conn, conversation
 ):
     save_draft(db_conn, conversation.id, {"origin": "Huế"})
-    rig = Rig(db_pool, [route("advice"), "Đi Hội An nhé."])
+    rig = Rig(db_pool, [route("normal_answer"), "Đi Hội An nhé."])
     rig.say(conversation.id, "Đi Phú Quốc thế nào?", default_origin="Đà Nẵng")
     content = rig.provider.calls[1][0][0]["content"]
     assert "<visitor>\nstarting_point: Huế\n</visitor>" in content

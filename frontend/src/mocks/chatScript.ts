@@ -11,7 +11,7 @@ import {
   type Trip,
 } from "../api/api.types.ts";
 import { addDays, todayInVietnam } from "../format/dates.ts";
-import { FLIGHT_CARDS, HOTEL_CARDS, SUGGESTION_CARDS } from "./fixtures.ts";
+import { FLIGHT_CARDS, FLIGHT_SEARCH_LINKS, HOTEL_CARDS, HOTEL_SEARCH_LINKS, SUGGESTION_CARDS } from "./fixtures.ts";
 import { mockDb } from "./mockDb.ts";
 
 const CREATE_TRIP = /plan trip|plan a|tạo plan|lên lịch trình/i;
@@ -72,8 +72,8 @@ export function scriptReply({ content, trip, conversation, followUp = null, defa
       ),
       meta(
         kind === "hotel"
-          ? { kind, status: "results", query, dates: dates as HotelDates, cards: HOTEL_CARDS }
-          : { kind, status: "results", query, dates: dates as FlightDates, cards: FLIGHT_CARDS },
+          ? { kind, status: "results", query, dates: dates as HotelDates, cards: HOTEL_CARDS, links: HOTEL_SEARCH_LINKS }
+          : { kind, status: "results", query, dates: dates as FlightDates, cards: FLIGHT_CARDS, links: FLIGHT_SEARCH_LINKS },
       ),
       done,
     ],
