@@ -1,0 +1,40 @@
+# Backend on Fly.io: the API and the plan worker share one image as two process groups
+app = "ai-trip-api"
+primary_region = "sin"
+
+[build]
+  dockerfile = "Dockerfile"
+
+# Runs once per deploy, before new machines start; migrate.py is locked and idempotent
+[deploy]
+  release_command = "python scripts/migrate.py"
+
+[env]
+  DB_PORT = "5432"
+  DB_SSLMODE = "disable"
+  TRUST_PROXY_HEADERS = "true"
+
+[processes]
+  app = "uvicorn api.main:app_factory --factory --host 0.0.0.0 --port 8000"
+  worker = "python -m service.worker.worker"
+
+# Only the API takes HTTP traffic; the worker must stay running to lease jobs
+[http_service]
+  internal_port = 8000
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 1
+  processes = ["app"]
+
+  [[http_service.checks]]
+    method = "GET"
+    path = "/health"
+    interval = "15s"
+    timeout = "5s"
+    grace_period = "10s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"
+  processes = ["app", "worker"]

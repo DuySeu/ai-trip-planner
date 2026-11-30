@@ -1,0 +1,33 @@
+# Deploys the backend (API + worker, fly.toml at the repo root) when its code changes on main
+name: Deploy API
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "sql/**"
+      - "scripts/**"
+      - "data/**"
+      - "Dockerfile"
+      - ".dockerignore"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "fly.toml"
+      - ".github/workflows/deploy-api.yml"
+  workflow_dispatch:
+
+# A newer push waits for the running deploy instead of racing it
+concurrency:
+  group: deploy-api
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - run: flyctl deploy --remote-only
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN_API }}
