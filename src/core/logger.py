@@ -22,6 +22,7 @@ import re
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
+from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
@@ -67,7 +68,7 @@ class ColorFormatter(logging.Formatter):
         except ValueError:  # e.g. different drive on Windows
             relpath = record.pathname
         # A library file (uvicorn in the venv) is named by its logger, not by a "../" path
-        record.relpath = record.name if relpath.startswith("..") else relpath
+        record.relpath = record.name if relpath.startswith("..") else Path(relpath).as_posix()
         line = _COORDINATE.sub(r"\1=*", super().format(record))
         if not self.use_color:
             return line

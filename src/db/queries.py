@@ -12,7 +12,7 @@ QUERIES_DIR = Path(__file__).resolve().parents[2] / "sql" / "queries"
 
 # Split a file into {name: sql} on "-- name: <query_name>" header lines
 def load_queries(path: Path) -> Mapping[str, str]:
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     parts = NAME_LINE.split(text)
 
     # parts = [before_first_name, name1, body1, name2, body2, ...]

@@ -18,7 +18,7 @@ LAT, LON = 11.9404, 108.4583
 # An Open-Meteo body for the requested dates, in the shape of the recorded fixture;
 # temp_max is the day of month and temp_min the month, so a test can tell which date was read
 def body_for(fixture: str, start: date, end: date) -> dict[str, Any]:
-    body: dict[str, Any] = json.loads((FIXTURES / fixture).read_text())
+    body: dict[str, Any] = json.loads((FIXTURES / fixture).read_text(encoding="utf-8"))
     days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
     body["daily"] = {
         "time": [d.isoformat() for d in days],

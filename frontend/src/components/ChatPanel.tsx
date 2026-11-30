@@ -331,6 +331,39 @@ export function ChatPanel({ header, conversationId, trip, disabledReason, onConv
           created_at: "",
         }
       : null;
+  // Once the saved messages hold the prompt and the reply, the saved copy takes the stream's place
+  const liveReply = state.kind === "streaming" && saved.length < state.savedCount + 2 ? streamed : null;
+  const hasUpdatedPlan = state.kind !== "error" && state.hasUpdatedPlan;
+
+  const renderUser = (id: string, content: string) => (
+    <li key={id} className={USER_BUBBLE}>
+      <span className="sr-only">{t("chat.you")}: </span>
+      {content}
+    </li>
+  );
+
+  // Saved and streamed replies keep the same child slots, so the metadata card is not remounted on the swap
+  const renderAssistant = (message: Message, isLive: boolean) => (
+    <li key={message.id} className={ASSISTANT}>
+      <span className="sr-only">{t("chat.assistant")}: </span>
+      {isLive && state.kind === "streaming" && (
+        <ChatProgress steps={state.steps} isAnswering={state.text !== "" || state.metadata !== null} />
+      )}
+      {isLive
+        ? message.content && (
+            <p className={TEXT}>
+              {message.content}
+              <span className="ml-0.5 inline-block h-4 w-2 bg-muted-foreground align-[-2px]" aria-hidden="true" />
+            </p>
+          )
+        : message.content && <CitedText text={message.content} sources={sourcesOf(message)} />}
+      {renderMetadata(message)}
+      {(isLive ? state.kind === "streaming" : message.id === lastAssistant?.id && state.kind === "idle") && hasUpdatedPlan && (
+        <p className={PLAN_UPDATED}>{t("chat.planUpdated")}</p>
+      )}
+      {!isLive && message.content && <MessageActions message={message} />}
+    </li>
+  );
 
   return (
     <div
@@ -409,45 +442,14 @@ export function ChatPanel({ header, conversationId, trip, disabledReason, onConv
           </section>
         )}
 
+        {/* One keyed list, so the streamed reply and its saved copy share a key and its cards stay mounted */}
         <ol className="flex flex-col gap-4">
-          {messages.map((message) =>
-            message.role === "user" ? (
-              <li key={message.id} className={USER_BUBBLE}>
-                <span className="sr-only">{t("chat.you")}: </span>
-                {message.content}
-              </li>
-            ) : (
-              <li key={message.id} className={ASSISTANT}>
-                <span className="sr-only">{t("chat.assistant")}: </span>
-                {message.content && <CitedText text={message.content} sources={sourcesOf(message)} />}
-                {renderMetadata(message)}
-                {message.id === lastAssistant?.id && state.kind === "idle" && state.hasUpdatedPlan && (
-                  <p className={PLAN_UPDATED}>{t("chat.planUpdated")}</p>
-                )}
-                {message.content && <MessageActions message={message} />}
-              </li>
-            ),
-          )}
-          {state.kind === "streaming" && streamed !== null && (
-            <>
-              <li className={USER_BUBBLE}>
-                <span className="sr-only">{t("chat.you")}: </span>
-                {state.prompt}
-              </li>
-              <li className={ASSISTANT}>
-                <span className="sr-only">{t("chat.assistant")}: </span>
-                <ChatProgress steps={state.steps} isAnswering={state.text !== "" || state.metadata !== null} />
-                {state.text && (
-                  <p className={TEXT}>
-                    {state.text}
-                    <span className="ml-0.5 inline-block h-4 w-2 bg-muted-foreground align-[-2px]" aria-hidden="true" />
-                  </p>
-                )}
-                {renderMetadata(streamed)}
-                {state.hasUpdatedPlan && <p className={PLAN_UPDATED}>{t("chat.planUpdated")}</p>}
-              </li>
-            </>
-          )}
+          {[
+            ...messages.map((message) => (message.role === "user" ? renderUser(message.id, message.content) : renderAssistant(message, false))),
+            ...(state.kind === "streaming" && liveReply !== null
+              ? [renderUser("streaming-prompt", state.prompt), renderAssistant(liveReply, true)]
+              : []),
+          ]}
         </ol>
 
         {state.kind === "error" && (

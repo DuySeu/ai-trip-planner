@@ -1,8 +1,12 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, beforeEach } from "vitest";
 import { mockDb } from "../mocks/mockDb.ts";
 import { server } from "../mocks/server.ts";
+
+// A streamed reply renders once per token; with every test file running in parallel (and on CI
+// runners) that can pass the default 1 s, so findBy/waitFor wait up to 3 s
+configure({ asyncUtilTimeout: 3000 });
 
 beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
 beforeEach(() => {

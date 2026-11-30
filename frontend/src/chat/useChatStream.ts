@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import type { FlightDates, HotelDates, MessageMetadata, ProgressStep } from "../api/api.types.ts";
+import type { ConversationDetail, FlightDates, HotelDates, MessageMetadata, ProgressStep } from "../api/api.types.ts";
 import { ApiError } from "../api/client.ts";
 import { conversationKeys, sendMessage } from "../api/conversations.ts";
 import { useCurrentLocation } from "../api/location.ts";
@@ -18,6 +18,8 @@ export type ChatState =
       // The steps the backend reported so far, oldest first; the last one is running
       steps: ProgressStep[];
       hasUpdatedPlan: boolean;
+      // Saved messages when the prompt went out; two more means the prompt and the reply are saved
+      savedCount: number;
     }
   | { kind: "error"; code: string; draft: string };
 
@@ -53,7 +55,10 @@ export function useChatStream(conversationId: string | null, { tripId, planRevis
     };
     const refreshTrip = () => (tripId ? queryClient.invalidateQueries({ queryKey: tripKeys.detail(tripId) }) : undefined);
 
-    update({ kind: "streaming", prompt: content, text: "", metadata: null, steps: [], hasUpdatedPlan: false });
+    const savedCount = conversationId
+      ? (queryClient.getQueryData<ConversationDetail>(conversationKeys.detail(conversationId))?.messages.length ?? 0)
+      : 0;
+    update({ kind: "streaming", prompt: content, text: "", metadata: null, steps: [], hasUpdatedPlan: false, savedCount });
     let id = conversationId;
     try {
       id ??= await ensureConversation();
