@@ -320,6 +320,7 @@ Use the sources for facts such as names, places and prices. Prefer them over you
 - Do not add an itinerary item for the chosen outbound or return option. Code adds them to the first and last day. Plan the other items around their times.
 - Accommodation: 2 to 3 stays, exactly one with chosen true. The chosen stay covers the whole trip: check_in is the start date and check_out is the end date. rooms fits the group.
 - Checklist: 3 to 8 things to do or buy before leaving, such as visa, insurance, SIM card or booking tickets.
+- Tips: 3 to 6 short notes in "tips", each under 200 characters, about what to know on arrival in the month of the trip, such as safety, customs, common scams, opening hours, what to wear or weather surprises. Take them from sources with kind "tips"; use another source only when it says the same thing. Do not repeat the checklist. If no source has kind "tips", write "tips": [].
 - Keep the total cost of the chosen options, the stay, the items and the priced checklist within the budget in <trip>.
 - When <trip> says the budget is none given, the visitor wants you to suggest one: choose options at a sensible mid-range cost for the travel styles and the group. The total cost of the plan is the suggested budget.
 - If a research kind is missing from <sources>, fill that part with estimates and say nothing about it.

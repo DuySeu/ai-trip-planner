@@ -1,10 +1,11 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { addDays, todayInVietnam } from "../format/dates.ts";
 import { DOMESTIC_TRIP_ID, FAILED_TRIP_ID, MINH_ID, SEED_CONVERSATION_ID } from "../mocks/fixtures.ts";
 import { type MockTrip, mockDb, REPLAN_HEAD_START_MS } from "../mocks/mockDb.ts";
 import { server } from "../mocks/server.ts";
+import { openTripChat } from "../test/openTripChat.ts";
 import { renderApp } from "../test/renderApp.tsx";
 
 // A fresh queued trip whose job starts now
@@ -134,23 +135,70 @@ describe("TripPage chat", () => {
     Reflect.deleteProperty(window, "matchMedia");
   });
 
-  it("trip_chat_sends_trip_id_and_plan_revision", async () => {
-    const bodies: unknown[] = [];
+  // Collect the bodies of POST .../chat
+  function chatBodies() {
+    const bodies: { conversation_id: string }[] = [];
     server.events.on("request:start", async ({ request }) => {
       if (new URL(request.url).pathname.endsWith("/chat")) bodies.push(await request.clone().json());
     });
-    const { user } = renderApp(`/trips/${DOMESTIC_TRIP_ID}`);
+    return bodies;
+  }
+
+  // The wide chat column
+  const panel = () => screen.getByRole("complementary", { name: "Ask about this plan" });
+
+  it("chat_is_closed_by_default", async () => {
+    renderApp(`/trips/${DOMESTIC_TRIP_ID}`);
     await screen.findByRole("heading", { level: 1, name: /Đà Lạt in 4 days/ });
-    await user.type(screen.getByRole("textbox", { name: "Message" }), "Is it cold at night?{Enter}");
-    await expect.poll(() => bodies).toEqual([
-      { conversation_id: SEED_CONVERSATION_ID, content: "Is it cold at night?", trip_id: DOMESTIC_TRIP_ID, plan_revision: 1 },
-    ]);
+    expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Ask about this plan" })).toBeInTheDocument();
   });
 
-  it("trip_chat_is_disabled_until_first_plan_is_ready", async () => {
+  it("trip_chat_starts_a_new_conversation_with_trip_id_and_plan_revision", async () => {
+    const bodies = chatBodies();
+    const before = mockDb.conversations.length;
+    const { user } = renderApp(`/trips/${DOMESTIC_TRIP_ID}`);
+    await openTripChat(user);
+    await user.type(screen.getByRole("textbox", { name: "Message" }), "Is it cold at night?{Enter}");
+    await expect.poll(() => bodies).toEqual([
+      { conversation_id: expect.any(String), content: "Is it cold at night?", trip_id: DOMESTIC_TRIP_ID, plan_revision: 1 },
+    ]);
+    expect(bodies[0]?.conversation_id).not.toBe(SEED_CONVERSATION_ID);
+    expect(mockDb.conversations).toHaveLength(before + 1);
+  });
+
+  it("open_and_close_without_sending_creates_nothing", async () => {
+    const before = mockDb.conversations.length;
+    const { user } = renderApp(`/trips/${DOMESTIC_TRIP_ID}`);
+    await openTripChat(user);
+    await user.click(within(panel()).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
+    expect(mockDb.conversations).toHaveLength(before);
+  });
+
+  it("reopening_after_a_send_shows_an_empty_chat", async () => {
+    const { user } = renderApp(`/trips/${DOMESTIC_TRIP_ID}`);
+    await openTripChat(user);
+    await user.type(screen.getByRole("textbox", { name: "Message" }), "Is it cold at night?{Enter}");
+    await screen.findByText(/^Good question\./);
+    await user.click(within(panel()).getByRole("button", { name: "Close" }));
+    await openTripChat(user);
+    expect(within(panel()).queryByText("Is it cold at night?")).toBeNull();
+    expect(screen.getByRole("button", { name: "Is the weather OK for day 2?" })).toBeInTheDocument();
+  });
+
+  it("floating_button_hides_while_the_wide_panel_is_open", async () => {
+    const { user } = renderApp(`/trips/${DOMESTIC_TRIP_ID}`);
+    await openTripChat(user);
+    expect(screen.queryByRole("button", { name: "Ask about this plan" })).toBeNull();
+  });
+
+  it("trip_without_plan_shows_no_tabs_and_a_disabled_chat", async () => {
     const trip = queuedTrip();
-    renderApp(`/trips/${trip.id}`);
+    const { user } = renderApp(`/trips/${trip.id}?tab=stay`);
     await screen.findByText("Making your plan");
+    expect(screen.queryByRole("tablist")).toBeNull();
+    await openTripChat(user);
     expect(screen.getByRole("textbox", { name: "Message" })).toBeDisabled();
     expect(screen.getByText("The chat opens when the plan is ready")).toBeInTheDocument();
   });
@@ -158,17 +206,102 @@ describe("TripPage chat", () => {
   it("trip_chat_stays_open_during_replan", async () => {
     const trip = mockDb.trips.find((t) => t.id === DOMESTIC_TRIP_ID) as MockTrip;
     mockDb.startJob(trip, REPLAN_HEAD_START_MS);
-    renderApp(`/trips/${trip.id}`);
+    const { user } = renderApp(`/trips/${trip.id}`);
     await screen.findByText("Updating your plan");
+    await openTripChat(user);
     expect(screen.getByRole("textbox", { name: "Message" })).toBeEnabled();
   });
 
   it("empty_trip_chat_offers_example_prompts", async () => {
-    mockDb.conversations = [];
+    const before = mockDb.conversations.length;
     const { user } = renderApp(`/trips/${DOMESTIC_TRIP_ID}`);
+    await openTripChat(user);
     await user.click(await screen.findByRole("button", { name: "Is the weather OK for day 2?" }));
     expect(await screen.findByText(/^Good question\./)).toBeInTheDocument();
-    expect(mockDb.conversations).toHaveLength(1);
+    expect(mockDb.conversations).toHaveLength(before + 1);
+  });
+
+  it("history_lists_conversations_and_opens_one", async () => {
+    const bodies = chatBodies();
+    const { user } = renderApp(`/trips/${DOMESTIC_TRIP_ID}`);
+    await openTripChat(user);
+    await user.click(screen.getByRole("button", { name: "Chat history" }));
+    await user.click(await screen.findByRole("button", { name: /^Where should we go in December\?/ }));
+    expect(await within(panel()).findAllByRole("button", { name: "Plan this trip" })).not.toHaveLength(0);
+    await user.type(within(panel()).getByRole("textbox", { name: "Message" }), "And in January?{Enter}");
+    await expect.poll(() => bodies[0]?.conversation_id).toBe(SEED_CONVERSATION_ID);
+  });
+
+  it("history_shows_untitled_chats_as_untitled", async () => {
+    mockDb.conversations = mockDb.conversations.map((c) => ({ ...c, title: null }));
+    const { user } = renderApp(`/trips/${DOMESTIC_TRIP_ID}`);
+    await openTripChat(user);
+    await user.click(screen.getByRole("button", { name: "Chat history" }));
+    expect((await screen.findAllByRole("button", { name: /^Untitled chat/ })).length).toBeGreaterThan(0);
+  });
+
+  it("history_with_no_conversations_says_so", async () => {
+    mockDb.conversations = [];
+    const { user } = renderApp(`/trips/${DOMESTIC_TRIP_ID}`);
+    await openTripChat(user);
+    await user.click(screen.getByRole("button", { name: "Chat history" }));
+    expect(await screen.findByText("No chats yet")).toBeInTheDocument();
+  });
+
+  it("new_chat_clears_the_thread", async () => {
+    const { user } = renderApp(`/trips/${DOMESTIC_TRIP_ID}`);
+    await openTripChat(user);
+    await user.click(screen.getByRole("button", { name: "Chat history" }));
+    await user.click(await screen.findByRole("button", { name: /^Where should we go in December\?/ }));
+    await within(panel()).findAllByRole("button", { name: "Plan this trip" });
+    await user.click(screen.getByRole("button", { name: "New chat" }));
+    expect(screen.queryByRole("button", { name: "Plan this trip" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Is the weather OK for day 2?" })).toBeInTheDocument();
+  });
+
+  it("switching_chat_mid_reply_drops_the_stream", async () => {
+    const { user } = renderApp(`/trips/${DOMESTIC_TRIP_ID}`);
+    await openTripChat(user);
+    await user.type(screen.getByRole("textbox", { name: "Message" }), "Is it cold at night?{Enter}");
+    await user.click(screen.getByRole("button", { name: "New chat" }));
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(within(panel()).queryByText(/^Good question\./)).toBeNull();
+    expect(within(panel()).queryByText("Is it cold at night?")).toBeNull();
+  });
+
+  it("closing_mid_reply_still_applies_the_edit_and_refocuses_the_button", async () => {
+    const { user } = renderApp(`/trips/${DOMESTIC_TRIP_ID}?tab=transport`);
+    await openTripChat(user);
+    await user.type(screen.getByRole("textbox", { name: "Message" }), "Switch to the flight{Enter}");
+    await user.click(within(panel()).getByRole("button", { name: "Close" }));
+    expect(screen.getByRole("button", { name: "Ask about this plan" })).toHaveFocus();
+    await waitFor(() => {
+      const outbound = screen.getByRole("region", { name: "Getting there" });
+      const flight = within(outbound).getByText("Vietjet SGN to DLI").closest("li") as HTMLElement;
+      expect(within(flight).getByText("Chosen")).toBeInTheDocument();
+    });
+  });
+
+  it("scrolling_the_history_list_keeps_it_open", async () => {
+    const { user } = renderApp(`/trips/${DOMESTIC_TRIP_ID}`);
+    await openTripChat(user);
+    await user.click(screen.getByRole("button", { name: "Chat history" }));
+    const row = await screen.findByRole("button", { name: /^Where should we go in December\?/ });
+    fireEvent.scroll(row.parentElement as HTMLElement);
+    expect(screen.getByRole("button", { name: /^Where should we go in December\?/ })).toBeInTheDocument();
+    await waitFor(() => expect(row).toHaveFocus());
+  });
+
+  it("tab_follows_the_url", async () => {
+    const { user } = renderApp(`/trips/${DOMESTIC_TRIP_ID}?tab=stay`);
+    expect(await screen.findByRole("tab", { name: "Stay" })).toHaveAttribute("aria-selected", "true");
+    await user.click(screen.getByRole("tab", { name: "Checklist" }));
+    expect(screen.getByRole("tabpanel", { name: "Checklist" })).toBeInTheDocument();
+  });
+
+  it("unknown_tab_in_url_opens_itinerary", async () => {
+    renderApp(`/trips/${DOMESTIC_TRIP_ID}?tab=bogus`);
+    expect(await screen.findByRole("tab", { name: "Itinerary" })).toHaveAttribute("aria-selected", "true");
   });
 
   it("small_screen_opens_chat_sheet_from_button", async () => {

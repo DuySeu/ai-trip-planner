@@ -421,6 +421,15 @@ def test_get_trip_returns_status_stage_revision_and_plan(client, db_conn):
     assert ready["plan"]["title"] == dalat_plan().title
 
 
+def test_get_trip_fills_tips_for_a_plan_stored_before_tips(client, db_conn):
+    user_id = claim(client)
+    trip_id = create_trip(client, user_id)
+    old = dalat_plan().model_dump(mode="json")
+    old.pop("tips")
+    trips.save_plan(db_conn, UUID(trip_id), 0, old, 1000, False, "fake/model")
+    assert client.get(f"/trips/{trip_id}").json()["data"]["plan"]["tips"] == []
+
+
 def test_get_unknown_trip_returns_404(client):
     assert client.get("/trips/00000000-0000-0000-0000-000000000000").status_code == 404
 

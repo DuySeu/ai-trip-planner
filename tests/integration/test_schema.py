@@ -178,6 +178,14 @@ def test_research_result_needs_exactly_one_owner(db_conn):
         db_conn.execute("INSERT INTO research_results (kind, title) VALUES ('food', 'x')")
 
 
+def test_research_result_accepts_tips_kind(db_conn):
+    trip = insert_trip(db_conn, insert_user(db_conn, "a"))
+    db_conn.execute(
+        "INSERT INTO research_results (trip_id, kind, title) VALUES (%s, 'tips', 'x')", (trip,)
+    )
+    assert count(db_conn, "research_results") == 1
+
+
 def test_deleting_trip_cascades_to_everything_under_it(db_conn):
     user = insert_user(db_conn, "a")
     trip = insert_trip(db_conn, user)

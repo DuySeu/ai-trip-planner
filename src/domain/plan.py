@@ -138,6 +138,11 @@ class ChecklistItem(_Frozen):
     done: bool = False
 
 
+# Limits of plan.tips
+MAX_TIPS = 6
+MAX_TIP_CHARS = 200
+
+
 # A notice for the visitor, such as over_budget
 class PlanWarning(_Frozen):
     code: str
@@ -154,6 +159,10 @@ class Plan(_Frozen):
     accommodation: tuple[Accommodation, ...] = ()
     checklist: tuple[ChecklistItem, ...] = ()
     warnings: tuple[PlanWarning, ...] = ()
+    # Short notes about the destination, written from the "tips" research; empty without it
+    tips: tuple[Annotated[str, Field(min_length=1, max_length=MAX_TIP_CHARS)], ...] = Field(
+        default=(), max_length=MAX_TIPS
+    )
 
 
 # The id numbers already used with a prefix, such as it_3 -> 3

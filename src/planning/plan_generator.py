@@ -6,11 +6,15 @@ import logging
 from dataclasses import dataclass
 from decimal import Decimal
 
+from pydantic import field_validator
+
 from core.exceptions import InvalidLLMOutput, LLMUnavailable
 from core.prompts import budget_cut_prompt, planner_prompt
 from domain.budget import over_budget_vnd, total_cost_vnd
 from domain.currency import Currencies
 from domain.plan import (
+    MAX_TIP_CHARS,
+    MAX_TIPS,
     Plan,
     PlanItem,
     PlanWarning,
@@ -40,6 +44,15 @@ HIDDEN_FIELDS = {
 # What the model writes: a plan without the parts that code sets from research
 class DraftPlan(Plan):
     currencies: Currencies = Currencies()
+
+    # Tips are an optional extra, so a long or extra tip is trimmed rather than failing the plan
+    @field_validator("tips", mode="before")
+    @classmethod
+    def _trim_tips(cls, value: object) -> object:
+        if not isinstance(value, list | tuple):
+            return value
+        kept = [t.strip()[:MAX_TIP_CHARS] for t in value if isinstance(t, str) and t.strip()]
+        return kept[:MAX_TIPS]
 
 
 # The checked plan with the model that wrote it, its cost and whether it is over the budget
@@ -143,6 +156,8 @@ def _assemble(draft: DraftPlan, request: TripRequest, research: ResearchBundle) 
             "accommodation": tuple(a.model_copy(update={"id": ""}) for a in draft.accommodation),
             "checklist": tuple(c.model_copy(update={"id": ""}) for c in draft.checklist),
             "warnings": (),
+            # Tips only stand on a tips search; without one the model's tips are its own memory
+            "tips": draft.tips if any(s.kind == "tips" for s in research.sources) else (),
         }
     )
     plan = assign_ids(plan)
@@ -162,7 +177,8 @@ def _assemble(draft: DraftPlan, request: TripRequest, research: ResearchBundle) 
     return assign_ids(plan.model_copy(update={"days": tuple(days_list)}))
 
 
-# A warning for every research kind that returned nothing
+# A warning for every research kind that returned nothing; tips have no prices or names, and an
+# empty tips list already shows on the plan
 def _missing_research(research: ResearchBundle) -> tuple[PlanWarning, ...]:
     return tuple(
         PlanWarning(
@@ -170,6 +186,7 @@ def _missing_research(research: ResearchBundle) -> tuple[PlanWarning, ...]:
             message=f"No web research was found for {kind}; its prices and names are estimates.",
         )
         for kind in research.failed_kinds
+        if kind != "tips"
     )
 
 
@@ -220,7 +237,13 @@ def generate_plan(
         except (InvalidLLMOutput, LLMUnavailable) as exc:
             logger.warning("budget cut failed, keeping the first plan: %s", exc)
         else:
-            plan = check_plan(_assemble(cut.value, request, research), request, known_ids).plan
+            # A cut answer that leaves the tips out keeps the first answer's
+            draft = (
+                cut.value
+                if cut.value.tips
+                else cut.value.model_copy(update={"tips": result.value.tips})
+            )
+            plan = check_plan(_assemble(draft, request, research), request, known_ids).plan
             model_id = cut.model_id
             over = over_budget_vnd(plan, request)
 

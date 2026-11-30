@@ -8,6 +8,7 @@ import { mockDb } from "../mocks/mockDb.ts";
 import { server } from "../mocks/server.ts";
 import { addDays, formatDateRange, formatDay, todayInVietnam } from "../format/dates.ts";
 import { fakeIpLocation } from "../test/ipLocation.ts";
+import { openTripChat } from "../test/openTripChat.ts";
 import { renderApp } from "../test/renderApp.tsx";
 
 const composer = () => screen.getByRole("textbox", { name: "Message" });
@@ -179,10 +180,12 @@ describe("ChatPanel", () => {
   });
 
   it("edit_reply_invalidates_trip_and_shows_plan_updated", async () => {
-    const { user } = renderApp(`/trips/${DOMESTIC_TRIP_ID}`);
+    const { user } = renderApp(`/trips/${DOMESTIC_TRIP_ID}?tab=transport`);
     await screen.findByRole("heading", { level: 1, name: /Đà Lạt in 4 days/ });
+    await openTripChat(user);
     await user.type(composer(), "Switch to the flight{Enter}");
-    expect(await screen.findByText("Plan updated")).toBeInTheDocument();
+    // The streamed line is swapped for the saved message's, so wait for the one that stays
+    await waitFor(() => expect(screen.getByText("Plan updated")).toBeInTheDocument());
     await waitFor(() => {
       const outbound = screen.getByRole("region", { name: "Getting there" });
       const flight = within(outbound).getByText("Vietjet SGN to DLI").closest("li") as HTMLElement;
@@ -193,6 +196,7 @@ describe("ChatPanel", () => {
   it("conflict_409_reloads_trip_shows_notice_and_keeps_draft", async () => {
     const { user } = renderApp(`/trips/${DOMESTIC_TRIP_ID}`);
     await screen.findByRole("heading", { level: 1, name: /Đà Lạt in 4 days/ });
+    await openTripChat(user);
     mockDb.bumpRevision(DOMESTIC_TRIP_ID);
     let tripReads = 0;
     server.events.on("request:start", ({ request }) => {

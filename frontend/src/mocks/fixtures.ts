@@ -256,6 +256,7 @@ export function planDomestic(start: string, days: number): Plan {
       { id: "ck_3", label: "Pack a warm jacket", category: "service", price_per_person: 0, price_currency: "VND", done: false },
     ],
     warnings: [],
+    tips: ["Mornings and nights drop to 12 °C, so bring a warm layer", "Motorbike taxis by the night market overcharge; agree on the fare first", "Book the Sunday bus back a few days ahead"],
   };
 }
 
@@ -283,6 +284,7 @@ export function planAbroad(start: string, days: number): Plan {
       { id: "ck_13", label: "Check passports are valid for 6 more months", category: "service", price_per_person: 0, price_currency: "VND", done: true },
     ],
     warnings: [],
+    tips: ["Cover shoulders and knees to enter temples and the Grand Palace", "Tuk-tuk drivers offering a cheap tour often stop at gem shops", "Carry small notes; street stalls rarely take cards"],
   };
 }
 

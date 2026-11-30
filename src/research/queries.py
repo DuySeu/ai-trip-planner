@@ -8,7 +8,9 @@ from typing import Literal
 
 from domain.trip_request import TripRequest
 
-ResearchKind = Literal["accommodation", "transport", "local_transport", "activities", "food"]
+ResearchKind = Literal[
+    "accommodation", "transport", "local_transport", "activities", "food", "tips"
+]
 
 VIETNAM = "VN"
 STYLES_VI: Mapping[str, str] = {
@@ -38,6 +40,7 @@ def build_queries(request: TripRequest) -> dict[ResearchKind, str]:
             "local_transport": f"di chuyển tại {place} giá taxi xe buýt thuê xe máy",
             "activities": f"địa điểm tham quan hoạt động ở {place} {styles}",
             "food": f"quán ăn món ngon ở {place} giá",
+            "tips": f"kinh nghiệm lưu ý khi du lịch {place} tháng {start.month} an toàn phong tục",
         }
 
     styles = ", ".join(request.travel_styles)
@@ -48,4 +51,6 @@ def build_queries(request: TripRequest) -> dict[ResearchKind, str]:
         "local_transport": f"getting around {place} local transport taxi bus prices",
         "activities": f"top things to do in {place} {styles}",
         "food": f"best local food and restaurants in {place} prices",
+        "tips": f"{place} travel tips things to know safety etiquette scams "
+        f"{calendar.month_name[start.month]}",
     }

@@ -56,7 +56,9 @@ def bundle(failed: tuple[Any, ...] = (), snippet: str = INJECTION) -> ResearchBu
 
 
 # The model's answer: the fixture plan as a model writes it, with fake ids, weather and currencies
-def answer(price_factor: Decimal = Decimal(1), plan: Plan = FIXTURE) -> str:
+def answer(
+    price_factor: Decimal = Decimal(1), plan: Plan = FIXTURE, tips: list[str] | None = None
+) -> str:
     data: dict[str, Any] = json.loads(plan.model_dump_json())
     for day in data["days"]:
         day["items"] = [i for i in day["items"] if not i["option_id"]]
@@ -75,6 +77,8 @@ def answer(price_factor: Decimal = Decimal(1), plan: Plan = FIXTURE) -> str:
         "rate_date": "2026-01-01",
     }
     data["warnings"] = [{"code": "model_warning", "message": "x"}]
+    if tips is not None:
+        data["tips"] = tips
     return json.dumps(data)
 
 
@@ -233,3 +237,58 @@ def test_prompt_for_the_bangkok_fixture_stays_under_24000_chars():
     generate_plan(make_router(provider), REQ, research, bangkok_plan(), CTX)
     messages, system = provider.calls[0]
     assert len(system) + len(messages[0]["content"]) < 24000
+
+
+def test_tips_from_the_model_are_kept_when_research_has_tips_sources():
+    sources = (source(1), source(3, "tips", "Cover shoulders at temples"))
+    research = ResearchBundle(RESEARCH_CURRENCIES, RESEARCH_WEATHER, sources, ())
+    provider = FakeProvider([answer(tips=["Dress modestly at temples"])])
+    result = generate_plan(make_router(provider), REQ, research, None, CTX)
+    assert result.plan.tips == ("Dress modestly at temples",)
+
+
+def test_tips_are_dropped_when_research_has_no_tips_source():
+    provider = FakeProvider([answer(tips=["Invented tip"])])
+    result = generate_plan(make_router(provider), REQ, bundle(), None, CTX)
+    assert result.plan.tips == ()
+
+
+def test_replan_without_tips_sources_does_not_keep_old_tips():
+    previous = FIXTURE.model_copy(update={"tips": ("Old tip",)})
+    provider = FakeProvider([answer(tips=["Old tip"])])
+    result = generate_plan(make_router(provider), REQ, bundle(), previous, CTX)
+    assert result.plan.tips == ()
+
+
+def test_failed_tips_search_adds_no_warning():
+    provider = FakeProvider([answer()])
+    result = generate_plan(make_router(provider), REQ, bundle(("tips", "food")), None, CTX)
+    messages = [w.message for w in result.plan.warnings]
+    assert len(messages) == 1 and "food" in messages[0]
+
+
+def test_too_many_or_too_long_tips_are_trimmed_not_failed():
+    sources = (source(1), source(3, "tips"))
+    research = ResearchBundle(RESEARCH_CURRENCIES, RESEARCH_WEATHER, sources, ())
+    tips = ["", "y" * 250, *[f"tip {n}" for n in range(7)]]
+    provider = FakeProvider([answer(tips=tips)])
+    result = generate_plan(make_router(provider), REQ, research, None, CTX)
+    assert len(provider.calls) == 1
+    assert result.plan.tips == ("y" * 200, "tip 0", "tip 1", "tip 2", "tip 3", "tip 4")
+
+
+def test_budget_cut_without_tips_keeps_the_first_answers_tips():
+    request = bangkok_request(budget_amount="1000000")
+    sources = (source(1), source(3, "tips"))
+    research = ResearchBundle(RESEARCH_CURRENCIES, RESEARCH_WEATHER, sources, ())
+    provider = FakeProvider([answer(tips=["Keep me"]), answer(Decimal("0.5"))])
+    result = generate_plan(make_router(provider), request, research, None, CTX)
+    assert len(provider.calls) == 2
+    assert result.plan.tips == ("Keep me",)
+
+
+def test_prompt_asks_for_tips_from_tips_sources():
+    provider = FakeProvider([answer()])
+    generate_plan(make_router(provider), REQ, bundle(), None, CTX)
+    _, system = provider.calls[0]
+    assert '"tips"' in system and 'kind "tips"' in system

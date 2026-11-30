@@ -164,3 +164,16 @@ def test_category_labels_cover_every_category_in_template_order():
         "Dịch vụ",
         "Thăm quan",
     ]
+
+
+def test_plan_without_tips_key_loads_with_empty_tips():
+    data = json.loads(dalat_plan().model_dump_json())
+    data.pop("tips", None)
+    assert Plan.model_validate(data).tips == ()
+
+
+@pytest.mark.parametrize("tips", [["x"] * 7, ["x" * 201], [""]])
+def test_plan_rejects_more_than_six_tips_or_a_bad_length_tip(tips: list[str]):
+    data = json.loads(dalat_plan().model_dump_json())
+    with pytest.raises(ValidationError):
+        Plan.model_validate({**data, "tips": tips})

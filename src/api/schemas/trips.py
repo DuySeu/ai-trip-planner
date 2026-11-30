@@ -10,6 +10,7 @@ from uuid import UUID
 from pydantic import BaseModel
 
 from db.repositories.trips import TripRow
+from domain.plan import Plan
 from domain.trip_request import Destination, TripRequest
 
 
@@ -95,7 +96,8 @@ def trip_out(row: TripRow, stage: str | None) -> TripOut:
         stage=stage,
         failure_reason=row.failure_reason,
         plan_revision=row.plan_revision,
-        plan=row.plan,
+        # Through the model, so plans stored before a field existed get its default (tips: [])
+        plan=None if row.plan is None else Plan.model_validate(row.plan).model_dump(mode="json"),
     )
 
 

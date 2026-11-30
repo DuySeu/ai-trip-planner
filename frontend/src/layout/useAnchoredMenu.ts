@@ -36,16 +36,23 @@ export function useAnchoredMenu() {
       if (!menuRef.current?.contains(target) && !triggerRef.current?.contains(target)) close();
     };
     const handleKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") close();
+      if (event.key !== "Escape") return;
+      // Keep the Escape from also closing a dialog the menu sits in
+      event.preventDefault();
+      close();
+    };
+    // A scroll inside the menu (a long list) keeps it open
+    const handleScroll = (event: Event) => {
+      if (!menuRef.current?.contains(event.target as Node)) close();
     };
     document.addEventListener("pointerdown", handlePointerDown);
     document.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("scroll", close, true);
+    window.addEventListener("scroll", handleScroll, true);
     window.addEventListener("resize", close);
     return () => {
       document.removeEventListener("pointerdown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("scroll", handleScroll, true);
       window.removeEventListener("resize", close);
     };
   }, [isOpen]);

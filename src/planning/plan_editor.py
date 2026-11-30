@@ -71,6 +71,8 @@ def compact_plan(plan: Plan) -> str:
         box = "x" if c.done else " "
         price = f"{_amount(c.price_per_person)} {c.price_currency}"
         lines.append(f"  {c.id} [{box}] {c.label} ({c.category}, {price})")
+    lines.append("tips:")
+    lines += [f"  {tip}" for tip in plan.tips]
     return "\n".join(lines)
 
 

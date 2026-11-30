@@ -150,7 +150,7 @@ def test_job_turns_queued_trip_into_ready_with_plan_at_revision_1(db_pool, db_co
         1,
         True,
     )
-    assert len(sources_for_trip(db_conn, trip.id)) == 10
+    assert len(sources_for_trip(db_conn, trip.id)) == 12
 
 
 def test_plan_source_ids_all_resolve_to_saved_sources(db_pool, db_conn, queued_trip):
@@ -294,7 +294,7 @@ def test_retried_job_adds_no_duplicate_sources_and_plan_sources_resolve(
     run_generate_plan(lease_again(db_conn), rig.deps)
 
     rows = sources_for_trip(db_conn, queued_trip.id)
-    assert len(rows) == len(first) == 10
+    assert len(rows) == len(first) == 12
     assert {(s.kind, s.url): s.id for s in rows} == first
     trip = get_trip(db_conn, queued_trip.id)
     assert trip.status == "ready"

@@ -104,3 +104,9 @@ def test_prompt_holds_plan_history_and_request_as_data():
     assert "<plan>" in content and "user: earlier question" in content
     assert content.endswith("<request>\nmake dinner cheaper\n</request>")
     assert "data" in system and "Vietnamese" in system
+
+
+def test_compact_plan_lists_tips():
+    plan = dalat_plan().model_copy(update={"tips": ("Bring a jacket", "Book the train early")})
+    text = compact_plan(plan)
+    assert "tips:\n  Bring a jacket\n  Book the train early" in text

@@ -101,11 +101,22 @@ Every signed-in screen sits inside this skeleton. A new screen extends it; it do
 │ (M) name   ⚙ │                                           │
 └──────────────┴───────────────────────────────────────────┘
 
-TripPage at ≥1280px (main area only):
+TripPage, chat closed (main area only):
+┌──────────────────────────────────────────────────────────┐
+│ header: title, facts, total + budget      [Export]       │
+│ Overview  [Itinerary]  Transport  Stay  Checklist        │
+│ ──────────────────────────────────────────────────────── │
+│ the open tab's panel, full width                         │
+│                                   (Ask about this plan) ◉│
+└──────────────────────────────────────────────────────────┘
+
+TripPage at ≥1280px, chat open (main area only):
 ┌────────────────────────────────────┬─────────────────────┐
-│ plan pane (fills, reading max 720) │ chat panel 480px    │
-│ header, warnings, days, transport, │ thread + composer,  │
-│ stay, checklist                    │ sticky, own scroll  │
+│ plan pane (fills what is left)     │ chat panel 480px    │
+│ header, tab bar, open tab's panel  │ header: title,      │
+│                                    │ history, new, close │
+│                                    │ thread + composer,  │
+│                                    │ sticky, own scroll  │
 └────────────────────────────────────┴─────────────────────┘
 
 ChatPage (main area only, edge to edge, no padding, no card):
@@ -123,9 +134,10 @@ ChatPage (main area only, edge to edge, no padding, no card):
 | Sidebar | 288px (`w-72`), full viewport height, sticky; below 1024px a drawer opened from a menu button, over a `--foreground` 40% backdrop | `--card`, `--border` right edge |
 | Mobile top bar (<1024px) | `--shell-topbar` (56px), sticky: menu button + logo, the location chip at the right | `--background`, `--border` bottom edge, no shadow |
 | Main area | right of the sidebar; content column max `--shell-content` (1120px), centred, padding `--space-8` (`--space-6` from 640px, `--space-4` below) | `--background` |
-| Reading column | max `--shell-reading` (720px) | form, plan pane |
-| Trip chat panel (≥1280px) | `--shell-chat-panel` (480px), sticky, full height; on TripPage the main area widens to `--shell-trip` (reading column + panel + gap) from 1280px | `--card`, surface kit |
-| Mobile chat sheet (<1280px) | 85vh bottom sheet, opened by a 48px "Ask about this plan" button fixed bottom-right | `--card`, `--surface-shadow-raised`, top radius `calc(var(--radius) + 4px)` |
+| Reading column | max `--shell-reading` (720px) | forms (the TripPage plan pane is not capped) |
+| Trip chat panel (≥1280px) | `--shell-chat-panel` (480px), sticky, full height; exists only while the chat is open, as a second grid column that pushes the plan narrower (it never covers the plan); closed from the ✕ in its header, which hands focus back to the chat button. Closing only hides the chat, so a reply in flight still lands and applies its plan change; the next open starts a new chat. On TripPage the main area widens to `--shell-trip` from 1280px, and the plan pane fills it while the chat is closed | `--card`, surface kit |
+| Mobile chat sheet (<1280px) | 85vh bottom sheet with the same header as the panel | `--card`, `--surface-shadow-raised`, top radius `calc(var(--radius) + 4px)` |
+| Chat button (TripPage) | 48px "Ask about this plan" pill fixed bottom-right on every screen size; it opens the panel (≥1280px) or the sheet, and hides while the panel is open | `BUTTON.primary`, `shadow-raised` |
 | Signed-out top bar (NamePage, unknown path) | 56px: logo + EN/VI + theme, no sidebar | `--background`, `--border` bottom edge |
 
 Sidebar, top to bottom:
@@ -142,11 +154,11 @@ Sidebar, top to bottom:
 | HomePage | "My trips" title with, at its right, the location chip (from 1024px) and a "New trip" primary button (it opens the trip form in a modal, `NewTripDialog`: reading-column wide, max viewport height minus 32px, its own scroll, a sticky header with the "Plan a new trip" section title and a close icon button; Escape closes it and the form starts fresh on every open), then a grid of trip cards (3 columns ≥1280, 2 ≥640, 1 below). Conversations are not repeated here; they live in the sidebar |
 | NewTripPage | reading column with the TripForm card, opened from a suggestion card or a chat draft; "Starting from" defaults to the visitor's current city (IP lookup, see the location chip), else Hà Nội, when the draft has no origin, and follows the city if it arrives while the field is untouched; the "Not sure where? Get ideas" link sits above the destination field |
 | ChatPage | fills the whole main area edge to edge, as sketched: no outer padding, no card around the thread, no "New chat" button. The header holds the conversation title and, at its right from 1024px, the location chip. While the thread is empty the composer sits in the middle (see the chat welcome panel). Suggestion cards stack 1 per row in the thread |
-| TripPage | plan pane and chat panel as sketched; while `queued` / `researching` / `planning` the plan pane shows the progress card; the chat panel is disabled while the first plan is being made, and stays open during a re-plan, when the progress card sits above the current plan |
+| TripPage | as sketched: the chat starts closed and the plan fills the main area. The plan header (title, destination, dates, travelers, total, budget, Export at its right) always shows above the tab bar: Overview (in this order: summary, warnings, Weather, Good to know, Travel style, rate line; the tab carries a warning dot while there are warnings. Weather is a totals line "14-23 °C · 12 mm" over the days that have weather, with the "Typical" badge when any day is typical, then one weather chip per day that wraps from 640px and scrolls sideways below it; absent when no day has weather. Good to know is `plan.tips` as a bulleted list, max 65ch, or the `--muted-foreground` line "No tips for this trip yet." for plans without tips. Travel style is the trip's styles as `BADGE.muted` items, absent when there are none. Each part is a card title (16px 600) over its content, `--space-6` apart), Itinerary (every day stacked, one tab for all days), Transport, Stay, Checklist; only the open tab's panel renders. The open tab is `?tab=overview|itinerary|transport|stay|checklist` (replaced, not pushed, on a switch), default and fallback Itinerary; an empty Transport, Stay or Checklist tab shows one `--muted-foreground` line. Every open of the chat, and its "New chat" button, starts an empty chat; the conversation is created on the first send, so opening and closing creates nothing. The history menu reopens any of the visitor's conversations (all of them, not only this trip's), and messages sent from it still carry this trip. While `queued` / `researching` / `planning` the plan pane shows the progress card above the tabs (no tabs before the first plan); the chat is disabled while the first plan is being made, and stays usable during a re-plan |
 
 - **Where a new component goes by default:** inside the plan pane or reading column, full width, stacked with `--space-6` between sections - never a new panel beside the chat panel.
 - **What a new screen must reuse:** the sidebar and main area are fixed; a screen owns only what is inside the main area.
-- **Nav pattern:** the sidebar is the only navigation. A new destination is one more nav row under My trips, or an item in the footer's settings menu when it is a tool rather than a place to work (the dashboard), never a second nav bar, a tab strip, or a second primary button.
+- **Nav pattern:** the sidebar is the only navigation. A new destination is one more nav row under My trips, or an item in the footer's settings menu when it is a tool rather than a place to work (the dashboard), never a second nav bar, a tab strip, or a second primary button. The plan's section tabs on TripPage are content inside one page, not navigation, and are the only tab bar.
 
 ### Density and spacing
 
@@ -159,7 +171,7 @@ Sidebar, top to bottom:
 
 ## 6 Motion
 
-- **Frequency decides whether to animate at all.** Sending a chat message, typing, switching day tabs and toggling a checklist item get **none**. Occasional UI (place-search dropdown, account menu, sidebar drawer, mobile chat sheet, toasts, modals) may.
+- **Frequency decides whether to animate at all.** Sending a chat message, typing, switching plan tabs and toggling a checklist item get **none**. Occasional UI (place-search dropdown, account menu, sidebar drawer, mobile chat sheet, toasts, modals) may.
 - **Durations:** press feedback 120ms · tooltips and dropdowns 150-200ms · sheet, drawer and modal 250ms. Nothing in UI over 300ms. The animations are tokens in `frontend/index.css`: `animate-pop-in` (dropdowns, menus), `animate-dialog-in`, `animate-sheet-in`, `animate-drawer-in`, `animate-breathe` (progress pulse).
 - **Easing:** `cubic-bezier(0.2, 0, 0, 1)` (`ease-standard`) on enter and feedback; exit at 70% of enter. Never `ease-in`.
 - **Animate `transform`, `opacity` and colour only.** `transition duration-120 ease-standard`, never `transition-all`.
@@ -183,6 +195,8 @@ Written in tokens and states. The shared ones (button, card, badge, banner, fiel
 | Input, select, date | `--card` | 1px `--input`, 8px | height 44px, padding 0 `--space-3` | focus ring · error 1px `--destructive` border + 14px message in `--destructive` below · disabled `--muted` fill |
 | Place search | input as above + dropdown | dropdown `--popover`, `--surface-shadow-raised`, `--radius` | max 10 rows, 48px each: place name 16px, country 14px `--muted-foreground` | highlighted row `--accent` · empty "No places found" in `--muted-foreground` |
 | Choice chip (travel style) | off: `--card`, 1px `--input` · on: `--accent`, 1px `--primary`, text `--accent-foreground` | 999px | height 36px, padding 0 `--space-4` | on adds a 16px check icon before the label · below the travel style chips a 14px `--muted-foreground` line (min two lines tall) shows the hovered or focused style as "**Name:** description" (the name in `--foreground` 500), and a prompt before any is touched; each checkbox carries its description as `aria-describedby`. The trip request has no transport, group or conversation field: the backend picks the transport options, and the trip is not linked to a conversation |
+| Plan tabs (`PlanTabs`) | none, `--border` bottom rule under the row | active tab: 2px `--primary` bottom border, text `--primary` | `tablist` "Plan sections", tabs min 44px, padding 0 `--space-4`, 16px 500 `--muted-foreground`; the row scrolls sideways on phones; Overview shows an 8px `--warning` dot (and ", has warnings" for screen readers) while the plan has warnings | hover text `--foreground` · arrow keys, Home and End move between tabs (roving focus) · no motion |
+| Chat history menu (`ChatHistoryMenu`) | raised menu, the conversation menu's look (padding `--space-1`, `shadow-raised`) | `--radius` | a 36px `history` icon button "Chat history" in the trip chat header, next to a 36px `square-pen` "New chat" and the ✕; the menu is 288px wide, max 60vh with its own scroll, one row per conversation newest first: the title (14px 500, truncated, "Untitled chat" when none) over the update time (12px `--muted-foreground`) | the open conversation has `--accent` fill · loading, error and "No chats yet" lines · in the sheet it lives inside the dialog so it stays clickable · focus moves to the first row on open and back to the button on a pick · scrolling the list keeps it open; Escape closes only the menu, not the sheet |
 | Day card | card | per section 4 | header row: date (section title) + weather chip; item rows below with `--border` dividers | - |
 | Plan item row | none (inside day card) | top 1px `--border` | min 56px; time in `--font-mono` 14px `--muted-foreground` · 20px category icon · title 16px 500 · price right-aligned | `status` booked / paid as a badge after the title |
 | Price | text `--foreground`, tabular | - | abroad: local amount first, VND below in 14px `--muted-foreground` (`≈ 1.250.000 ₫`) | source: price is a `--primary` link with a 14px external icon · estimate: price + "Estimate" badge |

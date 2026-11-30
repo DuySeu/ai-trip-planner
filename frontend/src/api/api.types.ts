@@ -170,6 +170,8 @@ export interface Plan {
   accommodation: Accommodation[];
   checklist: ChecklistItem[];
   warnings: PlanWarning[];
+  // Notes about the destination from the tips research; empty for plans made before it
+  tips: string[];
 }
 
 export interface Trip {

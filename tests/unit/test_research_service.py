@@ -74,7 +74,7 @@ def test_domestic_trip_skips_rate_and_has_no_local_currency():
     assert calls.rates == []
     assert bundle.currencies.local is None and bundle.currencies.local_to_home_rate is None
     assert bundle.failed_kinds == ()
-    assert len(search.calls) == 5
+    assert len(search.calls) == 6
 
 
 def test_each_search_gets_its_research_kind_as_task():
@@ -90,7 +90,7 @@ def test_each_search_gets_the_destination_country():
 
     run_research(bangkok_request(), TRIP_ID, deps_for(search, Calls()), TODAY)
 
-    assert search.countries == ["TH"] * 5
+    assert search.countries == ["TH"] * 6
 
 
 def test_trip_abroad_gets_local_currency_rate_and_date():
@@ -126,7 +126,7 @@ def test_sources_are_saved_per_kind_and_returned():
     bundle = run_research(request, TRIP_ID, deps_for(search, calls), TODAY)
 
     assert {(trip, kind) for trip, kind, _ in calls.saved} == {(TRIP_ID, k) for k in queries}
-    assert len(bundle.sources) == 6
+    assert len(bundle.sources) == 7
     assert {s.kind for s in bundle.sources} == set(queries)
 
 
@@ -140,7 +140,7 @@ def test_partial_search_failure_is_reported_not_raised():
 
     assert bundle.failed_kinds == ("food",)
     assert "food" not in {kind for _, kind, _ in calls.saved}
-    assert len(bundle.sources) == 4
+    assert len(bundle.sources) == 5
 
 
 def test_all_searches_failing_raises_research_failed():

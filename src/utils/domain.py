@@ -16,10 +16,17 @@ REVERSE_GEOCODING_URL = "https://nominatim.openstreetmap.org/reverse"
 # ExchangeRate-API open endpoint: rates of one base currency, updated daily
 RATES_URL = "https://open.er-api.com/v6/latest/{base}"
 
-# The kinds of web search the backend runs. The first five are the research of a trip, "chat" is
+# The kinds of web search the backend runs. The first six are the research of a trip, "chat" is
 # a question asked in a conversation, "discovery" is the search for places to go
 SearchTask = Literal[
-    "accommodation", "transport", "local_transport", "activities", "food", "chat", "discovery"
+    "accommodation",
+    "transport",
+    "local_transport",
+    "activities",
+    "food",
+    "tips",
+    "chat",
+    "discovery",
 ]
 
 # Domains each task prefers (Tavily include_domains with include_domains_mode "prefer": the rest
@@ -43,6 +50,7 @@ SEARCH_DOMAINS: Mapping[SearchTask, tuple[str, ...]] = {
     "local_transport": ("rome2rio.com", *GUIDES),
     "activities": ("klook.com", "viator.com", "getyourguide.com", "vietnam.travel", *GUIDES),
     "food": ("foody.vn", "guide.michelin.com", *GUIDES),
+    "tips": ("vietnam.travel", *GUIDES),
     "chat": GUIDES,
     "discovery": ("vietnam.travel", *GUIDES),
 }
@@ -50,7 +58,7 @@ SEARCH_DOMAINS: Mapping[SearchTask, tuple[str, ...]] = {
 # Tasks whose search boosts pages from the destination's country (Tavily country). Not transport:
 # a route crosses countries; not discovery: there is no destination yet
 COUNTRY_TASKS: frozenset[SearchTask] = frozenset(
-    {"accommodation", "local_transport", "activities", "food", "chat"}
+    {"accommodation", "local_transport", "activities", "food", "tips", "chat"}
 )
 # Tasks that read prices, so Tavily's cached copy of a page may be at most this many hours old
 FRESH_TASKS: frozenset[SearchTask] = frozenset({"accommodation", "transport"})

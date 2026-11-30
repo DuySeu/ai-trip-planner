@@ -40,7 +40,7 @@ Minimum requirements a component must meet before it ships, written so they carr
 - The menu renders in a portal on `document.body` with fixed positioning, so the sidebar's scroll area cannot clip it.
 - It opens to the right of the button with the top edges aligned and a [4px] gap. When the viewport has no room on the right it flips to the left, and it stays at least [8px] inside the viewport on every side.
 - Measure before showing: render the menu invisible, compute the position in a layout effect, then show it. This avoids a flash at the wrong spot.
-- It closes on a pointer press outside the menu and button, on Escape, on any scroll (capture phase) and on resize.
+- It closes on a pointer press outside the menu and button, on Escape (which it consumes, so a dialog around it stays open), on any scroll outside the menu (capture phase; a scroll inside a long menu keeps it open) and on resize.
 - Keep it compact: [4px] padding, [32px] items, the raised shadow.
 - Content, top to bottom: the last update time as `HH:MM DD/MM/YYYY` in the product's time zone [Asia/Ho_Chi_Minh] as a 12px muted line above a divider, then Rename, then Delete in the destructive colour. There is no "Updated" label.
 
