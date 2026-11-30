@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from agents.normal_answer_agent import NormalAnswerAgent
 from db.repositories import conversations
 from models.model_router import CallContext
-from orchestration.events import ChatEvent
+from orchestration.events import ChatEvent, progress_event
 from orchestration.prompt_text import build_prompt
 from orchestration.state_manager import ChatContext
 
@@ -24,6 +24,7 @@ def run(
     data: ChatContext, turn: ChatTurn, deps: ChatDeps, call_ctx: CallContext
 ) -> Iterator[ChatEvent]:
     agent = NormalAnswerAgent(deps.router)
+    yield progress_event("writing_answer")
     if data.plan is not None:
         chunks = agent.about_plan(build_prompt(data, turn.message.content), call_ctx)
     else:

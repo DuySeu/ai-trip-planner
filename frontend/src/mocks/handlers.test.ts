@@ -96,7 +96,9 @@ describe("mock backend", () => {
     const conversation = await newConversation();
     const before = await getTrip(DOMESTIC_TRIP_ID);
     const { events } = await chat(conversation.id, { content: "Switch to the flight", trip_id: before.id, plan_revision: before.plan_revision });
-    expect(events.map((e) => e.type).slice(0, 2)).toEqual(["plan", "token"]);
+    const types = events.map((e) => e.type);
+    expect(types.filter((type) => type === "progress").length).toBeGreaterThan(0);
+    expect(types.filter((type) => type !== "progress").slice(0, 2)).toEqual(["plan", "token"]);
     expect(events.at(-1)?.type).toBe("done");
     const after = await getTrip(DOMESTIC_TRIP_ID);
     expect(after.plan_revision).toBe(before.plan_revision + 1);
@@ -126,6 +128,38 @@ describe("mock backend", () => {
     await expect(
       apiRequest(`/conversations/${conversation.id}/messages/${messageId}`, { method: "PATCH", body: JSON.stringify({ status: "canceled" }) }),
     ).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("flight_question_with_only_a_start_date_opens_the_card_with_depart_prefilled", async () => {
+    const conversation = await newConversation();
+    const start = addDays(todayInVietnam(mockDb.now()), 9);
+    const stored = mockDb.conversations.find((c) => c.id === conversation.id) as Conversation;
+    stored.request_draft = { start_date: start, origin: "Hue" };
+    await chat(conversation.id, { content: "flights to Da Nang", trip_id: null, plan_revision: null });
+    expect(mockDb.messages.at(-1)?.metadata).toMatchObject({
+      kind: "flight",
+      status: "need_dates",
+      prefill: { origin: "Hue", trip_type: "round_trip", dates: { depart: start, return: null } },
+    });
+  });
+
+  it("booking_follow_up_saves_chosen_on_the_card", async () => {
+    const conversation = await newConversation();
+    await chat(conversation.id, { content: "flights to Da Nang", trip_id: null, plan_revision: null });
+    const card = mockDb.messages.at(-1);
+    const depart = addDays(todayInVietnam(mockDb.now()), 9);
+    await chat(conversation.id, {
+      content: "Search",
+      trip_id: null,
+      plan_revision: null,
+      booking_message_id: card?.id,
+      dates: { depart, return: null },
+      destination: "Đà Nẵng",
+    });
+    expect(mockDb.messages.find((m) => m.id === card?.id)?.metadata).toMatchObject({
+      status: "done",
+      chosen: { dates: { depart, return: null }, origin: "Hà Nội", destination: "Đà Nẵng" },
+    });
   });
 
   it("places_search_matches_without_accents", async () => {

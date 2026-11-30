@@ -41,6 +41,7 @@ class FollowUp:
     kind: Literal["discover", "booking"]
     dates: BookingDates | None = None
     origin: str | None = None
+    destination: str | None = None
 
 
 # A validated message: the saved user message and what the visitor had open
@@ -251,13 +252,15 @@ def reopen_on_failure(
             waiting = "open" if follow_up.kind == "discover" else "need_dates"
             with deps.pool.connection() as conn:
                 card = messages.get_message(conn, follow_up.message_id)
-                meta = {**(card.metadata or {}), "status": waiting}
+                kept = {k: v for k, v in (card.metadata or {}).items() if k != "chosen"}
+                meta = {**kept, "status": waiting}
                 messages.update_open_metadata(conn, card.id, {"status": "done"}, meta)
         raise
 
 
 # The card must be this conversation's and still waiting; chosen dates must keep the rules. Then
-# close it, locked, so a second press gets 409 before its message is saved
+# close it, locked, so a second press gets 409 before its message is saved. A booking card keeps
+# what the search will use (sent, else prefilled) as "chosen", for its summary
 def _check_follow_up(
     conn: Connection[Any],
     conversation_id: UUID,
@@ -280,7 +283,19 @@ def _check_follow_up(
     errors = dates_errors(meta["kind"], follow_up.dates or BookingDates(), today)
     if errors:
         raise InvalidInput("; ".join(errors))
-    done = {**meta, "status": "done"}
+    dates = follow_up.dates or BookingDates()
+    prefill = meta.get("prefill") or {}
+    if meta["kind"] == "hotel":
+        shown = dates.model_dump(mode="json", include={"check_in", "check_out"})
+    else:
+        shown = dates.model_dump(mode="json", include={"depart", "return_"}, by_alias=True)
+    chosen: dict[str, Any] = {
+        "dates": shown,
+        "destination": follow_up.destination or prefill.get("destination"),
+    }
+    if meta["kind"] == "flight":
+        chosen["origin"] = follow_up.origin or prefill.get("origin")
+    done = {**meta, "status": "done", "chosen": chosen}
     messages.update_open_metadata(conn, card.id, {"status": "need_dates"}, done)
 
 

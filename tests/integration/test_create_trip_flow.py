@@ -37,14 +37,14 @@ ENV = {
     "DAILY_LLM_CEILING_CHAT": "20",
     "DAILY_TAVILY_CEILING": "10",
 }
-PURPOSES = ("orchestrate", "repair", "trip_draft")
+PURPOSES = ("orchestrate", "repair")
 HAI_PHONG = Place("Hải Phòng", "Hải Phòng", "VN", 20.86, 106.68)
-EXTRACT = json.dumps({"destination_name": "Hải Phòng", "length_days": 3, "origin": "Hà Nội"})
+PARAMS = {"destination_name": "Hải Phòng", "length_days": 3, "origin": "Hà Nội"}
 
 
-# The classifier's JSON for a message routed to create_trip
-def route_to_create_trip() -> str:
-    step = {"id": "s1", "agent": "create_trip", "task": "plan"}
+# The classifier's JSON for a message routed to create_trip with these params
+def route_to_create_trip(params: dict[str, Any]) -> str:
+    step = {"id": "s1", "agent": "create_trip", "task": "plan", "params": params}
     return json.dumps(
         {
             "status": "routed",
@@ -62,11 +62,14 @@ class Rig:
     def __init__(
         self,
         pool: ConnectionPool,
-        script: Sequence[str | Exception],
+        params: dict[str, Any] | Exception,
         found: Sequence[Place] | Exception = (HAI_PHONG,),
     ) -> None:
-        self.provider = FakeProvider([route_to_create_trip(), *script])
+        route = params if isinstance(params, Exception) else route_to_create_trip(params)
+        self.provider = FakeProvider([route])
+        self.sink = FakeSink()
         self.places_calls: list[tuple[str, Language]] = []
+        self.steps: list[tuple[str, str | None]] = []
         self.pool = pool
 
         def places(query: str, language: Language) -> list[Place]:
@@ -78,13 +81,14 @@ class Rig:
         router = ModelRouter(
             llm=self.provider,
             models={purpose: [MODEL] for purpose in PURPOSES},  # type: ignore[misc]
-            sink=FakeSink(),
+            sink=self.sink,
             reset_hour_utc=0,
             now=lambda: NOW,
         )
         self.deps = ChatDeps(pool, router, FakeSearch(), load_settings(ENV), lambda: NOW, places)
 
-    # Save the visitor's message and stream the reply to the end
+    # Save the visitor's message and stream the reply to the end; the progress steps are kept
+    # in self.steps and left out of the events
     def say(
         self, conversation_id: Any, content: str, default_origin: str | None = None
     ) -> list[ChatEvent]:
@@ -92,7 +96,9 @@ class Rig:
             turn = prepare_message(
                 conn, conversation_id, content, None, None, default_origin=default_origin
             )
-        return list(stream_reply(turn, self.deps))
+        events = list(stream_reply(turn, self.deps))
+        self.steps = [(e.data["step"], e.data["detail"]) for e in events if e.type == "progress"]
+        return [e for e in events if e.type != "progress"]
 
 
 @pytest.fixture
@@ -103,7 +109,7 @@ def conversation(db_conn):
 def test_create_trip_turn_saves_form_metadata_and_emits_metadata_event(
     db_pool, db_conn, conversation
 ):
-    rig = Rig(db_pool, [EXTRACT])
+    rig = Rig(db_pool, PARAMS)
     events = rig.say(conversation.id, "tạo plan trip cho tôi")
 
     expected = {
@@ -119,26 +125,26 @@ def test_create_trip_turn_saves_form_metadata_and_emits_metadata_event(
     assert last.metadata == form
     assert events[0].data["message_id"] == str(last.id)
     assert get_conversation(db_conn, conversation.id).request_draft == expected
-    assert len(rig.provider.calls) == 2
+    assert [log.purpose for log in rig.sink.logs] == ["orchestrate"]
 
 
 def test_unknown_destination_leaves_destination_out(db_pool, db_conn, conversation):
-    rig = Rig(db_pool, [EXTRACT], found=[])
+    rig = Rig(db_pool, PARAMS, found=[])
     events = rig.say(conversation.id, "plan a trip")
     assert events[0].type == "metadata"
     assert events[0].data["metadata"]["draft"] == {"origin": "Hà Nội", "length_days": 3}
 
 
 def test_geocoder_failure_leaves_destination_out(db_pool, db_conn, conversation):
-    rig = Rig(db_pool, [EXTRACT], found=ResearchFailed("geocoder down"))
+    rig = Rig(db_pool, PARAMS, found=ResearchFailed("geocoder down"))
     events = rig.say(conversation.id, "plan a trip")
     assert events[0].type == "metadata"
     assert "destination" not in events[0].data["metadata"]["draft"]
 
 
-def test_invalid_model_output_still_gives_form_from_old_draft(db_pool, db_conn, conversation):
+def test_routing_without_params_still_gives_form_from_old_draft(db_pool, db_conn, conversation):
     save_draft(db_conn, conversation.id, {"travelers": 4})
-    rig = Rig(db_pool, ["not json", "still not json"])
+    rig = Rig(db_pool, {})
     events = rig.say(conversation.id, "plan a trip")
     assert [e.type for e in events] == ["metadata", "done"]
     assert events[0].data["metadata"]["draft"] == {"travelers": 4, "origin": "Hà Nội"}
@@ -146,7 +152,7 @@ def test_invalid_model_output_still_gives_form_from_old_draft(db_pool, db_conn, 
 
 
 def test_quota_exhausted_sends_error_and_saves_no_message(db_pool, db_conn, conversation):
-    rig = Rig(db_pool, [QuotaExhausted(NOW)])
+    rig = Rig(db_pool, QuotaExhausted(NOW))
     events = rig.say(conversation.id, "plan a trip")
     assert [e.type for e in events] == ["error", "done"]
     assert events[0].data["code"] == "quota_exhausted"
@@ -154,27 +160,26 @@ def test_quota_exhausted_sends_error_and_saves_no_message(db_pool, db_conn, conv
 
 
 def test_vietnamese_message_searches_places_in_vietnamese(db_pool, db_conn, conversation):
-    rig = Rig(db_pool, [EXTRACT])
+    rig = Rig(db_pool, PARAMS)
     rig.say(conversation.id, "tạo plan trip cho tôi")
     assert rig.places_calls == [("Hải Phòng", "vi")]
 
 
 def test_english_message_searches_places_in_english(db_pool, db_conn, conversation):
-    rig = Rig(db_pool, [EXTRACT])
+    rig = Rig(db_pool, PARAMS)
     rig.say(conversation.id, "plan a trip for me")
     assert rig.places_calls == [("Hải Phòng", "en")]
 
 
-def test_past_dates_from_the_model_are_not_kept(db_pool, db_conn, conversation):
-    answer = json.dumps({"start_date": "2026-11-01", "end_date": "2026-11-03", "length_days": 3})
-    rig = Rig(db_pool, [answer])
+def test_past_dates_from_params_are_not_kept(db_pool, db_conn, conversation):
+    rig = Rig(db_pool, {"start_date": "2026-11-01", "end_date": "2026-11-03", "length_days": 3})
     events = rig.say(conversation.id, "plan a 3 day trip")
     assert events[0].data["metadata"]["draft"] == {"length_days": 3, "origin": "Hà Nội"}
 
 
 def test_trip_form_metadata_gets_default_origin_but_draft_does_not(db_pool, db_conn, conversation):
-    extract = json.dumps({"destination_name": "Hải Phòng", "length_days": 3})
-    events = Rig(db_pool, [extract]).say(conversation.id, "tạo plan", default_origin="Đà Nẵng")
+    params = {"destination_name": "Hải Phòng", "length_days": 3}
+    events = Rig(db_pool, params).say(conversation.id, "tạo plan", default_origin="Đà Nẵng")
     assert events[0].data["metadata"]["draft"]["origin"] == "Đà Nẵng"
     assert "origin" not in get_conversation(db_conn, conversation.id).request_draft
     assert recent_messages(db_conn, conversation.id, 1)[-1].metadata["draft"]["origin"] == (
@@ -183,22 +188,26 @@ def test_trip_form_metadata_gets_default_origin_but_draft_does_not(db_pool, db_c
 
 
 def test_trip_form_without_any_origin_falls_back_to_hanoi(db_pool, conversation):
-    extract = json.dumps({"destination_name": "Hải Phòng"})
-    events = Rig(db_pool, [extract]).say(conversation.id, "tạo plan")
+    events = Rig(db_pool, {"destination_name": "Hải Phòng"}).say(conversation.id, "tạo plan")
     assert events[0].data["metadata"]["draft"]["origin"] == "Hà Nội"
 
 
 def test_trip_form_keeps_origin_from_chat_over_default(db_pool, db_conn, conversation):
-    extract = json.dumps({"destination_name": "Hải Phòng", "origin": "Huế"})
-    events = Rig(db_pool, [extract]).say(
-        conversation.id, "tạo plan từ Huế", default_origin="Đà Nẵng"
-    )
+    params = {"destination_name": "Hải Phòng", "origin": "Huế"}
+    events = Rig(db_pool, params).say(conversation.id, "tạo plan từ Huế", default_origin="Đà Nẵng")
     assert events[0].data["metadata"]["draft"]["origin"] == "Huế"
     assert get_conversation(db_conn, conversation.id).request_draft["origin"] == "Huế"
 
 
 def test_trip_form_keeps_draft_origin_over_default(db_pool, db_conn, conversation):
     save_draft(db_conn, conversation.id, {"origin": "Cần Thơ"})
-    extract = json.dumps({"destination_name": "Hải Phòng"})
-    events = Rig(db_pool, [extract]).say(conversation.id, "tạo plan", default_origin="Đà Nẵng")
+    events = Rig(db_pool, {"destination_name": "Hải Phòng"}).say(
+        conversation.id, "tạo plan", default_origin="Đà Nẵng"
+    )
     assert events[0].data["metadata"]["draft"]["origin"] == "Cần Thơ"
+
+
+def test_create_trip_reports_no_step_after_understanding(db_pool, conversation):
+    rig = Rig(db_pool, {"destination_name": "Hải Phòng"})
+    rig.say(conversation.id, "Tạo chuyến đi Hải Phòng")
+    assert rig.steps == [("understanding_request", None)]

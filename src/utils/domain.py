@@ -30,6 +30,7 @@ SEARCH_DOMAINS: Mapping[SearchTask, tuple[str, ...]] = {
         "booking.com",
         "agoda.com",
         "traveloka.com",
+        "skyscanner.com",
     ),
     "transport": (
         "rome2rio.com",

@@ -7,9 +7,16 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from pydantic import BaseModel
+
 from agents.orchestrator_agent import OrchestratorAgent
+from db.repositories import conversations
+from domain.trip_request import today_in_vietnam
 from models.model_router import CallContext
-from orchestration.routing_schema import AgentSpec, RoutingDecision
+from orchestration.flows.booking import FlightParams, HotelParams
+from orchestration.flows.create_trip import CreateTripParams
+from orchestration.flows.discover import DiscoverParams
+from orchestration.routing_schema import AgentSpec, NoParams, RoutingDecision
 from orchestration.state_manager import ChatContext, ChatTurn, message_for_model
 
 if TYPE_CHECKING:
@@ -39,6 +46,7 @@ CATALOG: tuple[AgentSpec, ...] = (
         description="The visitor wants ideas for WHERE to go on a new trip, or says they want "
         'to travel but has no destination yet, such as "I want a beach trip" or "gợi ý chỗ đi '
         'chơi cuối tuần". Also "give me other ideas".',
+        params=DiscoverParams,
     ),
     AgentSpec(
         name="hotel_search",
@@ -47,6 +55,7 @@ CATALOG: tuple[AgentSpec, ...] = (
         "The step task is a short web search query of keywords, not a sentence: the hotel or "
         'area name, the place, the stars or budget and the word price, such as "khách sạn Sun '
         'World Phú Quốc giá". No dates and no verb such as "find" or "tìm"; code adds the month.',
+        params=HotelParams,
     ),
     AgentSpec(
         name="flight_search",
@@ -55,6 +64,7 @@ CATALOG: tuple[AgentSpec, ...] = (
         "is a short web search query of keywords, not a sentence: the origin, the destination, "
         'the mode and the word price, such as "vé máy bay Hà Nội Phú Quốc giá". No dates and no '
         'verb such as "find" or "tìm"; code adds the month.',
+        params=FlightParams,
     ),
     AgentSpec(
         name="create_trip",
@@ -63,6 +73,7 @@ CATALOG: tuple[AgentSpec, ...] = (
         'tôi", or answers yes ("có", "ok", "yes") right after the assistant asked whether to '
         "make the plan. Asking a question while planning a trip is advice, not this. Not to "
         "change the open trip.",
+        params=CreateTripParams,
     ),
     AgentSpec(
         name="edit_plan",
@@ -80,31 +91,43 @@ FLOW_INTENT: Mapping[str, str] = {
     "create_trip": "create_trip",
     "edit_plan": "edit_plan",
 }
+# The params model of each flow
+FLOW_PARAMS: Mapping[str, type[BaseModel]] = {spec.name: spec.params for spec in CATALOG}
 
 
 # The one task a turn runs: the flow (always a key of FLOW_INTENT), what the classifier picked
-# ("none" when it picked nothing) and the text the flow works on
+# ("none" when it picked nothing), the text the flow works on and its params
 @dataclass(frozen=True)
 class Task:
     flow: str
     picked: str
     text: str
+    params: BaseModel
 
 
-# Ask the classifier where the message goes, with the last messages as history
+# Ask the classifier where the message goes, with the last messages as history, plus today and
+# the conversation's draft so it can fill the params
 def classify(
     data: ChatContext, turn: ChatTurn, deps: ChatDeps, call_ctx: CallContext
 ) -> RoutingDecision:
     history = [{"role": m.role, "content": message_for_model(m)} for m in data.history]
     messages = [*history, {"role": "user", "content": turn.message.content}]
-    return OrchestratorAgent(deps.router).route(messages, CATALOG, call_ctx)
+    with deps.pool.connection() as conn:
+        draft = conversations.get_conversation(conn, turn.conversation_id).request_draft or {}
+    return OrchestratorAgent(deps.router).route(
+        messages, CATALOG, call_ctx, today=today_in_vietnam(deps.now()), draft=draft
+    )
 
 
-# The task of a decision; the visitor's message when the step gives no task text
+# The task of a decision; the visitor's message when the step gives no task text. A flow the
+# catalog lacks runs normal_answer with no params
 def plan_task(decision: RoutingDecision, message: str) -> Task:
     # ponytail: only the first step runs; a multi-step decision is cut to its first flow
     step = decision.steps[0] if decision.status == "routed" else None
     picked = step.agent if step is not None else "none"
     flow = picked if picked in FLOW_INTENT else "normal_answer"
     text = step.task.strip() if step is not None and step.task.strip() else message
-    return Task(flow, picked, text)
+    params = (
+        FLOW_PARAMS[flow].model_validate(step.params) if step and flow == picked else NoParams()
+    )
+    return Task(flow, picked, text, params)

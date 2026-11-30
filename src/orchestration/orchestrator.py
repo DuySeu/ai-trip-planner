@@ -6,7 +6,7 @@ import logging
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 
 from psycopg_pool import ConnectionPool
 
@@ -15,8 +15,17 @@ from domain.booking import BookingKind
 from domain.trip_request import Language
 from guardrail import Action
 from models.model_router import CallContext, ModelRouter
-from orchestration.events import REPLY_ERRORS, ChatEvent, event_for_error, token_events
+from orchestration.events import (
+    REPLY_ERRORS,
+    ChatEvent,
+    event_for_error,
+    progress_event,
+    token_events,
+)
 from orchestration.flows import advice, booking, create_trip, discover, edit_plan, normal_answer
+from orchestration.flows.booking import FlightParams, HotelParams
+from orchestration.flows.create_trip import CreateTripParams
+from orchestration.flows.discover import DiscoverParams
 from orchestration.guard import OFF_TOPIC, check_message
 from orchestration.prompt_text import localized
 from orchestration.state_manager import (
@@ -83,6 +92,7 @@ def _dispatch(turn: ChatTurn, deps: ChatDeps, reply: Reply) -> Iterator[ChatEven
 
     # A typed message that is not about travel (or is harmful or an injection) gets a fixed reply
     if deps.guardrail_config is not None:
+        yield progress_event("checking_message")
         verdict = check_message(
             deps.guardrail_config, deps.router, call_ctx, turn.message.content, data.history
         )
@@ -95,6 +105,7 @@ def _dispatch(turn: ChatTurn, deps: ChatDeps, reply: Reply) -> Iterator[ChatEven
             yield from token_events(localized(turn.message.content, OFF_TOPIC))
             return
 
+    yield progress_event("understanding_request")
     decision = classify(data, turn, deps, call_ctx)
 
     if decision.status == "needs_clarification":
@@ -114,14 +125,15 @@ def _dispatch(turn: ChatTurn, deps: ChatDeps, reply: Reply) -> Iterator[ChatEven
 
     # These flows save their own assistant message
     if flow == "discover":
-        yield from discover.run(turn, deps, call_ctx)
+        yield from discover.run(turn, deps, call_ctx, cast(DiscoverParams, task.params))
         return
     if flow == "create_trip":
-        yield from create_trip.run(turn, deps)
+        yield from create_trip.run(turn, deps, cast(CreateTripParams, task.params))
         return
     if flow in ("hotel_search", "flight_search"):
         kind: BookingKind = "hotel" if flow == "hotel_search" else "flight"
-        yield from booking.run(data, turn, deps, call_ctx, kind, task.text)
+        params = cast(HotelParams | FlightParams, task.params)
+        yield from booking.run(data, turn, deps, call_ctx, kind, task.text, params)
         return
 
     reply.intent = FLOW_INTENT[flow]

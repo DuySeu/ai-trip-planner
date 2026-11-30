@@ -9,8 +9,9 @@ from pydantic import BaseModel
 from core.constants import ModelId
 from core.exceptions import InvalidLLMOutput, LLMBudgetExceeded, LLMUnavailable, QuotaExhausted
 from models.llm_factory import ProviderCallError
-from models.model_router import CallBudget, CallContext, ModelRouter, call_json, extract_json_object
+from models.model_router import CallBudget, CallContext, ModelRouter, call_json
 from tests.fakes import FakeProvider, FakeSink
+from utils.validators import extract_json_object
 
 MODEL_A = ModelId.LING_3_2_FLASH
 MODEL_B = ModelId.NEMOTRON_3_5_SUPER_VL

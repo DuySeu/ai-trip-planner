@@ -14,7 +14,7 @@ export const TRAVEL_STYLES = [
 ] as const;
 export const TRANSPORT_MODES = ["flight", "train", "bus", "car", "motorbike", "boat"] as const;
 export const ACTIVE_STATUSES = ["queued", "researching", "planning"] as const;
-export const CHAT_EVENT_TYPES = ["token", "plan", "metadata", "error", "done"] as const;
+export const CHAT_EVENT_TYPES = ["token", "plan", "metadata", "progress", "error", "done"] as const;
 
 export type TravelStyle = (typeof TRAVEL_STYLES)[number];
 export type TransportMode = (typeof TRANSPORT_MODES)[number];
@@ -308,8 +308,20 @@ export interface SuggestionsMeta {
   kind: "suggestions";
   cards: SuggestionCard[];
 }
+// What a dates card was opened with, and what its search used once the visitor pressed Search
+export interface BookingPrefill {
+  origin?: string | null;
+  destination?: string | null;
+  trip_type?: "round_trip" | "one_way";
+  dates?: HotelDates | FlightDates;
+}
+export interface BookingChosen {
+  dates: HotelDates | FlightDates;
+  origin?: string | null;
+  destination: string | null;
+}
 export type BookingMeta =
-  | { kind: BookingKind; status: "need_dates" | "done"; query: string }
+  | { kind: BookingKind; status: "need_dates" | "done"; query: string; prefill?: BookingPrefill; chosen?: BookingChosen }
   | { kind: "hotel"; status: "results"; query: string; dates: HotelDates | null; cards: HotelCard[]; links?: BookingLink[] }
   | { kind: "flight"; status: "results"; query: string; dates: FlightDates | null; cards: FlightCard[]; links?: BookingLink[] };
 export interface TripFormMeta {
@@ -353,8 +365,15 @@ export interface ModelsInfo {
   models: ModelOption[];
 }
 
+// A step of the reply that is starting; detail is real data (a query, a place) shown as is
+export interface ProgressStep {
+  step: string;
+  detail: string | null;
+}
+
 export type ChatEvent =
   | { type: "token"; data: { text: string } }
+  | { type: "progress"; data: ProgressStep }
   | { type: "plan"; data: { plan_revision: number } }
   | { type: "metadata"; data: { message_id: string | null; metadata: MessageMetadata } }
   | { type: "error"; data: ErrorBody }

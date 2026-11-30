@@ -77,7 +77,7 @@ class AnswerQuestionBody(BaseModel):
 
 # Body of POST /chat: the conversation, the text, and the trip open on screen, if any. A card's id
 # skips the router: discover_message_id asks for suggestions, booking_message_id searches with the
-# dates (and origin) chosen on the card
+# dates (and origin, destination) chosen on the card
 class SendMessageBody(BaseModel):
     conversation_id: UUID
     content: MessageText
@@ -87,6 +87,8 @@ class SendMessageBody(BaseModel):
     booking_message_id: UUID | None = None
     dates: BookingDates | None = None
     origin: PlaceText | None = None
+    # The destination or place to stay typed on a booking card; never saved to the draft
+    destination: PlaceText | None = None
     # The visitor's current city, the starting point when nothing else names one; never saved
     default_origin: PlaceText | None = None
 

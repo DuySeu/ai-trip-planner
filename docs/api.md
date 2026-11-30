@@ -394,7 +394,7 @@ Output 200, `data` là `ConversationOut` thêm `messages`:
 | `edit_plan` | `null` |
 | `discover`, thẻ hỏi nhu cầu | `{"kind": "questionnaire", "status": "open" \| "done", "step": 0-6, "answers": {...}, "choices": {...}}`; `content` là `""` |
 | `discover`, gợi ý | `{"kind": "suggestions", "cards": [...]}`, thẻ là `SuggestionCard` (`src/domain/discovery.py:60`) |
-| `booking_search`, chờ ngày | `{"kind": "hotel" \| "flight", "status": "need_dates" \| "done", "query": "..."}`; `content` là câu hỏi ngày |
+| `booking_search`, chờ ngày | `{"kind": "hotel" \| "flight", "status": "need_dates" \| "done", "query": "...", "prefill": {...}, "chosen": {...}}`; `content` là câu hỏi ngày. `prefill` là những gì thẻ điền sẵn: vé `{"origin": "...", "destination": "..." \| null, "trip_type": "round_trip" \| "one_way", "dates"?: {"depart": "YYYY-MM-DD", "return": null}}` (`dates` chỉ có khi thẻ mở vì vé khứ hồi thiếu ngày về), khách sạn `{"destination": "..." \| null}`. `chosen` chỉ có khi `done`: những gì lần tìm đã dùng, `{"dates": {...}, "origin": "..." \| null, "destination": "..." \| null}` (khách sạn không có `origin`; `dates` cùng dạng với kết quả). Thẻ lưu trước khi có hai khóa này thì không có chúng; thẻ được mở lại sau lỗi thì bỏ `chosen` |
 | `booking_search`, kết quả | `{"kind": "hotel" \| "flight", "status": "results", "query": "...", "dates": {...}, "cards": [...], "links": [{"site": "...", "url": "..."}]}`; `cards` và `links` có thể rỗng; tin nhắn lưu trước khi có link không có `links` |
 | `create_trip` | `{"status": "open" \| "created" \| "canceled", "draft": {...}, "trip_id": "uuid" \| null}`; `content` là `""` |
 
@@ -487,8 +487,9 @@ Payload:
 | `plan_revision` | không | `plan_revision` client đang thấy; nếu khác giá trị hiện tại thì trả về 409 |
 | `discover_message_id` | không | Id của thẻ hỏi nhu cầu đang `open` trong hội thoại này; không gửi cùng `booking_message_id` |
 | `booking_message_id` | không | Id của thẻ chờ ngày (`need_dates`) trong hội thoại này; cần `dates` |
-| `dates` | khi có `booking_message_id` | Khách sạn: `check_in`, `check_out` (không ở quá khứ, trả phòng sau nhận phòng, tối đa 30 đêm). Vé: `depart` (không ở quá khứ), `return` tùy chọn (không trước `depart`) |
-| `origin` | không | Nơi xuất phát trên thẻ vé; frontend chỉ gửi khi người dùng sửa ô này |
+| `dates` | khi có `booking_message_id` | Khách sạn: `check_in`, `check_out` (không ở quá khứ, trả phòng sau nhận phòng, tối đa 30 đêm). Vé: `depart` (không ở quá khứ), `return` (không trước `depart`); `return: null` là vé một chiều người dùng đã chọn trên thẻ |
+| `origin` | không | Nơi xuất phát trên thẻ vé; frontend chỉ gửi khi người dùng sửa ô này. Không gửi thì dùng `prefill.origin` của thẻ |
+| `destination` | không | Điểm đến (vé) hoặc nơi ở (khách sạn) trên thẻ; frontend chỉ gửi khi người dùng sửa ô này. Không gửi thì dùng `prefill.destination`. Không được lưu vào `request_draft`. Khi `origin` hoặc `destination` khác `prefill`, server viết lại câu tìm từ hai nơi này thay cho `query` của thẻ |
 | `default_origin` | không | Thành phố hiện tại của người dùng (từ `GET /weather/current`), 1 đến 200 ký tự; không gửi thì là "Hà Nội". Không được lưu |
 
 Ngày và nơi xuất phát chọn trên thẻ được ghi vào `request_draft` khi draft chưa có.
@@ -509,11 +510,14 @@ data: <json>
 
 | `event` | `data` | Ý nghĩa |
 |---|---|---|
+| `progress` | `{ "step": "...", "detail": "..." \| null }` | Một bước của câu trả lời sắp chạy, gửi trước các `token`; bước trước coi như xong khi bước sau tới. `detail` là dữ liệu thật (câu tìm, tên nơi) để hiện nguyên văn. Không lưu. Danh sách mã ở dưới bảng |
 | `token` | `{ "text": "..." }` | Một đoạn câu trả lời (mỗi từ một event), nối lại theo thứ tự |
 | `plan` | `{ "plan_revision": 2 }` | Plan của trip đã được ghi đè; client tải lại `GET /trips/{trip_id}` |
 | `metadata` | `{ "message_id": "uuid" \| null, "metadata": {...} }` | Phần có cấu trúc của câu trả lời, đúng object sẽ lưu vào `messages.metadata` (bảng ở `GET /conversations/{conversation_id}`), gửi một lần sau các `token`. `message_id` có giá trị khi tin nhắn đã được lưu trước event (thẻ hỏi nhu cầu, thẻ chờ ngày, form tạo trip), `null` khi tin nhắn được lưu lúc stream kết thúc (gợi ý, kết quả tìm). Thẻ hỏi nhu cầu và form tạo trip không có `token` đi kèm |
 | `error` | `{ "code": "...", "message": "..." }` | Câu trả lời dừng vì lỗi; `code` là `quota_exhausted` (kèm `blocked_until`), `conflict`, `not_found`, `invalid_output` hoặc `llm_unavailable` |
 | `done` | `{}` | Kết thúc câu trả lời |
+
+Mã `step` của `progress`: `checking_message` (guardrail), `understanding_request` (orchestrator phân loại), `searching_web`, `writing_answer`, `editing_plan`, `suggesting_destinations`, `searching_hotels`, `searching_flights`, `writing_options`. Flow nào gửi mã nào ở `docs/chat-intents.md`, mục "Các bước báo lên UI". Lượt bấm thẻ (`discover_message_id`, `booking_message_id`) bắt đầu thẳng ở bước của flow. Client nên hiện mã lạ bằng một nhãn chung thay vì bỏ qua.
 
 Nếu client ngắt kết nối giữa chừng, phần câu trả lời đã gửi vẫn được lưu vào hội thoại.
 

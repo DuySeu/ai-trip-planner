@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+
+from pydantic import BaseModel, Field
 
 from agents.orchestrator_agent import OrchestratorAgent
 from core.constants import ModelId
@@ -67,3 +69,39 @@ def test_route_returns_fallback_when_repair_is_still_invalid():
     decision = OrchestratorAgent(router).route(MESSAGES, CATALOG, CallContext())
     assert decision.status == "fallback"
     assert decision.meta.error and decision.meta.attempts == 2
+
+
+def test_route_sends_today_and_draft_before_the_request():
+    provider = FakeProvider([route_json("advice")])
+    router, _ = make_router(provider)
+    history = [{"role": "assistant", "content": "chào"}, *MESSAGES]
+    OrchestratorAgent(router).route(
+        history, CATALOG, CallContext(), today=date(2026, 12, 1), draft={"origin": "Hà Nội"}
+    )
+    content = provider.calls[0][0][-1]["content"]
+    assert content == (
+        "<today>\n2026-12-01\n</today>\n"
+        '<draft>\n{"origin": "Hà Nội"}\n</draft>\n'
+        "<conversation>\nassistant: chào\n</conversation>\n"
+        "<request>\nhi\n</request>"
+    )
+
+
+def test_route_without_today_and_draft_sends_neither():
+    provider = FakeProvider([route_json("advice")])
+    router, _ = make_router(provider)
+    OrchestratorAgent(router).route(MESSAGES, CATALOG, CallContext())
+    assert provider.calls[0][0][-1]["content"] == "<request>\nhi\n</request>"
+
+
+def test_prompt_lists_each_agent_with_its_params():
+    class StayParams(BaseModel):
+        place: str | None = Field(default=None, description="where to stay")
+
+    catalog = [*CATALOG, AgentSpec(name="hotel_search", description="hotels", params=StayParams)]
+    provider = FakeProvider([route_json("advice")])
+    router, _ = make_router(provider)
+    OrchestratorAgent(router).route(MESSAGES, catalog, CallContext())
+    system_prompt = provider.calls[0][1]
+    assert "- advice: travel advice\n  params: none\n" in system_prompt
+    assert "- hotel_search: hotels\n  params: place (text): where to stay\n" in system_prompt

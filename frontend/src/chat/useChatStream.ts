@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import type { FlightDates, HotelDates, MessageMetadata } from "../api/api.types.ts";
+import type { FlightDates, HotelDates, MessageMetadata, ProgressStep } from "../api/api.types.ts";
 import { ApiError } from "../api/client.ts";
 import { conversationKeys, sendMessage } from "../api/conversations.ts";
 import { useCurrentLocation } from "../api/location.ts";
@@ -15,6 +15,8 @@ export type ChatState =
       text: string;
       // The reply's structured part; messageId is set when the message was saved before the event
       metadata: { messageId: string | null; value: MessageMetadata } | null;
+      // The steps the backend reported so far, oldest first; the last one is running
+      steps: ProgressStep[];
       hasUpdatedPlan: boolean;
     }
   | { kind: "error"; code: string; draft: string };
@@ -22,7 +24,7 @@ export type ChatState =
 // A message that answers a card skips the router: suggest from a questionnaire, or search with the chosen dates
 export type FollowUp =
   | { discover_message_id: string }
-  | { booking_message_id: string; dates: HotelDates | FlightDates; origin?: string };
+  | { booking_message_id: string; dates: HotelDates | FlightDates; origin?: string; destination?: string };
 
 interface Options {
   tripId: string | null;
@@ -51,7 +53,7 @@ export function useChatStream(conversationId: string | null, { tripId, planRevis
     };
     const refreshTrip = () => (tripId ? queryClient.invalidateQueries({ queryKey: tripKeys.detail(tripId) }) : undefined);
 
-    update({ kind: "streaming", prompt: content, text: "", metadata: null, hasUpdatedPlan: false });
+    update({ kind: "streaming", prompt: content, text: "", metadata: null, steps: [], hasUpdatedPlan: false });
     let id = conversationId;
     try {
       id ??= await ensureConversation();
@@ -63,7 +65,10 @@ export function useChatStream(conversationId: string | null, { tripId, planRevis
 
       let failure: { code: string } | null = null;
       for await (const event of parseSse(body, signal)) {
-        if (event.type === "token") {
+        if (event.type === "progress") {
+          const step = event.data;
+          update((prev) => (prev.kind === "streaming" ? { ...prev, steps: [...prev.steps, step] } : prev));
+        } else if (event.type === "token") {
           update((prev) => (prev.kind === "streaming" ? { ...prev, text: prev.text + event.data.text } : prev));
         } else if (event.type === "plan") {
           refreshTrip();

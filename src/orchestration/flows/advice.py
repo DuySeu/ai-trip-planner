@@ -11,7 +11,7 @@ from core.exceptions import ResearchFailed
 from db.repositories import research
 from db.repositories.research import SourceInput, SourceRow
 from models.model_router import CallContext
-from orchestration.events import ChatEvent
+from orchestration.events import ChatEvent, progress_event
 from orchestration.prompt_text import build_prompt, data_text
 from orchestration.state_manager import ChatContext, Reply
 from service.tavily.search import SearchHit
@@ -44,6 +44,7 @@ def run(
     query: str,
     reply: Reply,
 ) -> Iterator[ChatEvent]:
+    yield progress_event("searching_web", query)
     hits: list[SearchHit] = []
     country = data.request.destination.country_code if data.request else None
     for text in (query, f"{query} travel guide"):
@@ -70,6 +71,7 @@ def run(
     cited = cited_sources(saved)
     reply.metadata = {"searched": True, "sources": [c for c, _ in cited]}
     content = build_prompt(data, turn.message.content, search_results=numbered_results_text(cited))
+    yield progress_event("writing_answer")
     for text in AdviceAgent(deps.router).from_sources(content, call_ctx):
         yield ChatEvent("token", {"text": text})
 

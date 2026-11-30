@@ -8,18 +8,28 @@ from __future__ import annotations
 import calendar
 import logging
 from collections.abc import Iterator, Mapping
+from datetime import date
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
+from pydantic import BaseModel, ConfigDict, Field
+
 from agents.destination_suggest_agent import DestinationSuggestAgent
-from agents.trip_draft_agent import TripDraftAgent, drop_past_dates
-from core.exceptions import Conflict, InvalidLLMOutput, LLMUnavailable, ResearchFailed
+from core.exceptions import Conflict, ResearchFailed
 from db.repositories import conversations, messages, research
 from db.repositories.research import SourceInput
-from domain.discovery import RequestDraft, TripFormExtract, merge_draft
+from domain.discovery import RequestDraft, drop_past_dates, merge_draft
 from domain.questionnaire import first_missing_step, questionnaire_metadata
-from domain.trip_request import VIETNAMESE_LETTER, Language, today_in_vietnam
+from domain.trip_request import (
+    VIETNAMESE_LETTER,
+    BudgetScope,
+    Language,
+    PlaceText,
+    TravelStyle,
+    today_in_vietnam,
+)
 from models.model_router import CallContext
-from orchestration.events import ChatEvent, metadata_event, token_events
+from orchestration.events import ChatEvent, metadata_event, progress_event, token_events
 from orchestration.prompt_text import conversation_text, sources_text
 from orchestration.state_manager import HISTORY_MESSAGES
 from research.queries import STYLES_VI
@@ -33,6 +43,23 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 MAX_QUERIES = 3
+
+
+# What the orchestrator read off the chat for a discover turn
+class DiscoverParams(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    origin: PlaceText | None = Field(default=None, description="where the trip starts")
+    start_date: date | None = None
+    end_date: date | None = None
+    month: str | None = Field(default=None, description="English month name")
+    length_days: int | None = Field(default=None, ge=1, le=30)
+    travelers: int | None = Field(default=None, ge=1, le=50)
+    travel_styles: tuple[TravelStyle, ...] = ()
+    budget_amount: Decimal | None = Field(
+        default=None, gt=0, max_digits=14, decimal_places=2, description="in VND"
+    )
+    budget_scope: BudgetScope | None = None
 
 
 # Web search queries from the draft, in Vietnamese or English
@@ -65,27 +92,16 @@ def discovery_queries(draft: RequestDraft, language: Language) -> tuple[str, ...
     return tuple(dict.fromkeys(" ".join(q.split()) for q in raw))
 
 
-# The orchestrator picked discover: read the message into the draft, then suggest when the draft answers
-# every question or a card is already open (the visitor typed instead of pressing it); else save a
-# questionnaire card that starts at the first unanswered question
-def run(turn: ChatTurn, deps: ChatDeps, call_ctx: CallContext) -> Iterator[ChatEvent]:
+# The orchestrator picked discover: lay the params it read over the draft, then suggest when the
+# draft answers every question or a card is already open (the visitor typed instead of pressing
+# it); else save a questionnaire card that starts at the first unanswered question
+def run(
+    turn: ChatTurn, deps: ChatDeps, call_ctx: CallContext, params: DiscoverParams
+) -> Iterator[ChatEvent]:
     with deps.pool.connection() as conn:
-        conversation = conversations.get_conversation(conn, turn.conversation_id)
-        recent = messages.recent_messages(conn, turn.conversation_id, HISTORY_MESSAGES + 1)
-    history = tuple(m for m in recent if m.id != turn.message.id)[-HISTORY_MESSAGES:]
-    known = conversation.request_draft or {}
-
-    # A model that fails leaves the draft as it was; the card still opens
-    today = today_in_vietnam(deps.now())
-    try:
-        extract = TripDraftAgent(deps.router).run(
-            known, today, conversation_text(history), turn.message.content, call_ctx
-        )
-    except (InvalidLLMOutput, LLMUnavailable) as exc:
-        logger.warning("discover extract failed: %s", exc)
-        extract = TripFormExtract()
-    learned = RequestDraft.model_validate(
-        drop_past_dates(extract, today).model_dump(exclude={"destination", "destination_name"})
+        known = conversations.get_conversation(conn, turn.conversation_id).request_draft or {}
+    learned = drop_past_dates(
+        RequestDraft.model_validate(params.model_dump()), today_in_vietnam(deps.now())
     )
     draft = merge_draft(known, learned)
 
@@ -134,7 +150,9 @@ def _suggest(
     seen = known if known.get("origin") else {**known, "origin": turn.default_origin}
     draft_now = RequestDraft.model_validate(seen)
     language: Language = draft_now.language or ("vi" if VIETNAMESE_LETTER.search(message) else "en")
-    hits = _search(deps, discovery_queries(draft_now, language)[:MAX_QUERIES])
+    queries = discovery_queries(draft_now, language)[:MAX_QUERIES]
+    yield progress_event("searching_web", " · ".join(queries))
+    hits = _search(deps, queries)
     with deps.pool.connection() as conn:
         saved = research.save_sources(
             conn,
@@ -142,6 +160,7 @@ def _suggest(
             kind="chat",
             items=[SourceInput(h.title, h.url, h.content) for h in hits],
         )
+    yield progress_event("suggesting_destinations")
     result = DestinationSuggestAgent(deps.router).run(
         seen,
         today_in_vietnam(deps.now()),

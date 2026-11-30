@@ -18,7 +18,19 @@ from core.exceptions import (
     QuotaExhausted,
 )
 
-EventType = Literal["token", "plan", "metadata", "error", "done"]
+EventType = Literal["token", "plan", "metadata", "progress", "error", "done"]
+# The steps a reply reports before it runs them; the frontend translates each code
+ProgressStep = Literal[
+    "checking_message",
+    "understanding_request",
+    "searching_web",
+    "writing_answer",
+    "editing_plan",
+    "suggesting_destinations",
+    "searching_hotels",
+    "searching_flights",
+    "writing_options",
+]
 WORD_END = re.compile(r"(?<= )")
 # Errors a reply can end with; each becomes an error event instead of a broken stream
 REPLY_ERRORS = (
@@ -56,6 +68,11 @@ def metadata_event(message_id: UUID | None, metadata: Mapping[str, Any]) -> Chat
         "metadata": dict(metadata),
     }
     return ChatEvent("metadata", data)
+
+
+# A step of the reply that is starting; detail is real data (a query, a place) shown as is
+def progress_event(step: ProgressStep, detail: str | None = None) -> ChatEvent:
+    return ChatEvent("progress", {"step": step, "detail": detail})
 
 
 # The text as token events, one per word, so the frontend can show it as it arrives

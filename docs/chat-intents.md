@@ -1,6 +1,18 @@
 # Intent của tin nhắn chat
 
-Mỗi tin nhắn của người dùng được orchestrator (`OrchestratorAgent`) đọc cùng 10 tin nhắn gần nhất, rồi chọn một trong 7 flow của `CATALOG` (`src/orchestration/task_planner.py:21`). Flow được chọn quyết định intent của câu trả lời (`FLOW_INTENT`, `src/orchestration/task_planner.py:74`), và intent đó được lưu ở `messages.intent`; phần có cấu trúc của câu trả lời nằm ở `messages.metadata` (bảng ở `docs/api.md`, mục `GET /conversations/{conversation_id}`). Nhiều flow có thể chung một intent: flow quyết định chạy gì, intent quyết định frontend hiển thị gì. Mô tả của từng flow trong `CATALOG` là thứ duy nhất orchestrator dựa vào để chọn, nên muốn đổi cách phân loại thì sửa mô tả đó. Tên gọi flow, agent, purpose và biến model ở `docs/naming.md`.
+Mỗi tin nhắn của người dùng được orchestrator (`OrchestratorAgent`) đọc cùng 10 tin nhắn gần nhất, rồi chọn một trong 7 flow của `CATALOG` (`src/orchestration/task_planner.py:28`). Flow được chọn quyết định intent của câu trả lời (`FLOW_INTENT`, `src/orchestration/task_planner.py:85`), và intent đó được lưu ở `messages.intent`; phần có cấu trúc của câu trả lời nằm ở `messages.metadata` (bảng ở `docs/api.md`, mục `GET /conversations/{conversation_id}`). Nhiều flow có thể chung một intent: flow quyết định chạy gì, intent quyết định frontend hiển thị gì. Mô tả của từng flow trong `CATALOG` là thứ duy nhất orchestrator dựa vào để chọn, nên muốn đổi cách phân loại thì sửa mô tả đó. Tên gọi flow, agent, purpose và biến model ở `docs/naming.md`.
+
+## Params orchestrator trả cho từng flow
+
+Trong cùng một lần gọi, orchestrator trả thêm `params` cho step nó chọn, theo model params của flow đó (`AgentSpec.params`; các model nằm trong file của flow ở `src/orchestration/flows/`). Orchestrator nhận thêm `<today>` và `<draft>` (`request_draft` của cuộc chat) để điền params từ cả cuộc chat: chỉ điều người dùng đã nói, `<draft>` thắng câu chat cũ trừ khi tin nhắn mới đổi giá trị đó. Prompt liệt kê params của mỗi agent, sinh từ các model (`describe_params`, `src/orchestration/routing_schema.py`). Mọi trường đều có thể bỏ trống; trường sai kiểu hoặc không thuộc flow bị bỏ và ghi log, không bao giờ khiến orchestrator phải sửa lại hay rơi về fallback (`check_semantics`). Flow nào không nhận được trường cần thiết thì lấy từ trip đang mở, `request_draft` hoặc mặc định như trước. Mỗi tin nhắn chỉ luôn có hai lần gọi LLM (guardrail, orchestrator); flow thêm nhiều nhất một lần để viết câu trả lời.
+
+| Flow | Model | Params |
+|---|---|---|
+| `normal_answer`, `advice`, `edit_plan` | `NoParams` | không có (`advice` vẫn dùng `step.task` làm câu tìm web) |
+| `discover` | `DiscoverParams` | `origin`, `start_date`, `end_date`, `month`, `length_days`, `travelers`, `travel_styles`, `budget_amount`, `budget_scope` |
+| `create_trip` | `CreateTripParams` | các trường của `discover` cộng `destination_name`, `language`, `notes` |
+| `hotel_search` | `HotelParams` | `place`, `check_in`, `check_out` |
+| `flight_search` | `FlightParams` | `origin`, `destination`, `depart`, `return`, `trip_type` (`one_way` chỉ khi người dùng nói "một chiều", `round_trip` khi nói "khứ hồi") |
 
 ## Câu hỏi nào ra intent nào
 
@@ -8,10 +20,10 @@ Mỗi tin nhắn của người dùng được orchestrator (`OrchestratorAgent`
 |---|---|---|---|---|
 | `advice` | `normal_answer` | Chào hỏi, cảm ơn, tạm biệt, trò chuyện, hỏi app làm được gì; câu hỏi về plan của trip đang mở mà plan đã trả lời được. Không tìm web; có plan thì trả lời từ plan (`NormalAnswerAgent.about_plan`), không có thì `NormalAnswerAgent.general`. `metadata = null` | "xin chào", "Ngày 2 đi những đâu?", "Tổng chi phí bao nhiêu?" | Cả hai |
 | `advice` | `advice` | Mọi câu hỏi du lịch còn lại: mẹo chung, thông tin về một địa điểm (ở khu nào, xem gì, đi lại, lễ hội, visa), lời khuyên cho chuyến đi đã có điểm đến, câu hỏi về một nơi trong plan mà plan không trả lời được. **Luôn tìm web** với câu query orchestrator viết trong `step.task` (không có kết quả thì tìm lại với thêm "travel guide"), rồi `AdviceAgent` trả lời. Câu trả lời trích nguồn bằng `[n]`; `metadata = {"searched": true, "sources": [{"n", "title", "url"}]}`, nguồn đánh số từ 1 theo thứ tự đã lưu, chỉ nguồn có url http(s) (`cited_sources`, `src/orchestration/flows/advice.py`). Search lỗi hoặc hết quota thì vẫn trả lời, `sources = []` | "Đi biển nên mang gì?", "Tôi muốn đi Hải Phòng 3 ngày, nên ở khu nào?", "Tháng 7 Đà Nẵng có lễ hội gì?" | Cả hai |
-| `discover` | `discover` | Muốn ý tưởng đi đâu, hoặc muốn đi chơi mà chưa có điểm đến. Draft còn thiếu thì mở thẻ hỏi nhu cầu 6 bước, đủ rồi thì gợi ý điểm đến | "Tôi muốn đi du lịch biển", "gợi ý chỗ đi chơi cuối tuần" | Cả hai |
+| `discover` | `discover` | Muốn ý tưởng đi đâu, hoặc muốn đi chơi mà chưa có điểm đến. Params ghép vào draft (không gọi LLM để đọc chat); draft còn thiếu thì mở thẻ hỏi nhu cầu 6 bước, đủ rồi thì gợi ý điểm đến (`DestinationSuggestAgent`, lần gọi LLM duy nhất của flow) | "Tôi muốn đi du lịch biển", "gợi ý chỗ đi chơi cuối tuần" | Cả hai |
 | `booking_search` | `hotel_search` | Tìm khách sạn ở một nơi đã nêu tên, hoặc giá mỗi đêm | "Khách sạn 4 sao ở Đà Nẵng giá bao nhiêu một đêm?" | Cả hai |
 | `booking_search` | `flight_search` | Tìm vé máy bay, tàu, xe giữa hai nơi, hoặc giá vé | "vé máy bay Hà Nội đi Đà Nẵng" | Cả hai |
-| `create_trip` | `create_trip` | Nhờ thẳng app lên plan cho một trip mới ngay bây giờ, hoặc trả lời "có", "ok", "yes" ngay sau khi assistant hỏi có muốn lên plan không | "Tạo plan trip Đà Lạt 3 ngày cho 2 người đi từ Hà Nội cho tôi" | Cả hai, trừ khi muốn sửa trip đang mở |
+| `create_trip` | `create_trip` | Nhờ thẳng app lên plan cho một trip mới ngay bây giờ, hoặc trả lời "có", "ok", "yes" ngay sau khi assistant hỏi có muốn lên plan không. Form điền sẵn từ params và draft, tọa độ điểm đến lấy từ tìm địa điểm theo `destination_name`; không gọi LLM sau orchestrator | "Tạo plan trip Đà Lạt 3 ngày cho 2 người đi từ Hà Nội cho tôi" | Cả hai, trừ khi muốn sửa trip đang mở |
 | `edit_plan` | `edit_plan` | Sửa plan của trip đang mở: thêm, dời, thay, bỏ, đổi ngày, số người, nơi đi, ngôn ngữ | "Đổi ngày 2 sang đi Cát Bà" | Chat của trip |
 
 ## Tin nhắn không qua orchestrator
@@ -25,14 +37,29 @@ Mỗi tin nhắn của người dùng được orchestrator (`OrchestratorAgent`
 | Bấm Create trên form | `POST /trips` với `message_id` đặt `metadata.status` của form từ `open` thành `created` kèm `trip_id` (`src/api/routes/trips.py`) |
 | Bấm Cancel trên form | `PATCH` với `{"status": "canceled"}` đặt `metadata.status` thành `canceled` |
 
+## Các bước báo lên UI
+
+Trong lúc trả lời, stream gửi event `progress` ngay trước mỗi bước (`progress_event`, `src/orchestration/events.py`); frontend hiện danh sách bước thay cho "Đang suy nghĩ...". Không lưu vào database. Mã bước của từng flow:
+
+- Mọi tin nhắn gõ tay: `checking_message` (chỉ khi bật guardrail), rồi `understanding_request` trước khi orchestrator phân loại. Lượt bấm thẻ bỏ qua hai bước này.
+- `advice`: `searching_web` (detail là câu tìm), `writing_answer`.
+- `normal_answer`: `writing_answer`.
+- `edit_plan`: `editing_plan`. Không có bước nào sau lời gọi LLM: stream bị client đóng sẽ dừng ở `yield` kế tiếp, nên một `yield` giữa model và lúc lưu plan hoặc xếp job sẽ làm mất thay đổi.
+- `discover`: thẻ hỏi nhu cầu không có bước; khi gợi ý: `searching_web` (detail là các câu tìm, nối bằng " · "), `suggesting_destinations`.
+- `create_trip`: không có bước nào, vì không có `yield` nào được đứng trước lúc lưu form: form phải được lưu cả khi client đã rời đi.
+- `hotel_search` / `flight_search`: `searching_hotels` / `searching_flights` (detail là câu tìm kèm tháng), `writing_options`. Thẻ chờ ngày không có bước.
+
+Các câu trả lời cố định (bị chặn, hỏi lại, chưa mở trip) không thêm bước nào.
+
 ## Các quy tắc code đè lên lựa chọn của orchestrator
 
-- Orchestrator hỏi lại vì chưa rõ câu hỏi (`needs_clarification`): lưu `advice` với `metadata = {"clarify": true}` (`src/orchestration/orchestrator.py:100-103`).
-- Orchestrator chọn một flow không có trong `CATALOG` (kể cả `web_lookup` cũ), hoặc không chọn được flow nào sau một lần sửa: chạy `normal_answer`, không tìm web (`src/orchestration/task_planner.py:108`).
-- Orchestrator chia câu hỏi thành nhiều bước: chỉ bước đầu tiên chạy, các bước sau bị bỏ (`src/orchestration/task_planner.py:105-106`).
-- `discover` khi đã có thẻ hỏi nhu cầu đang mở (người dùng gõ thay vì bấm): đóng thẻ đó rồi gợi ý luôn, không mở thẻ mới (`src/orchestration/flows/discover.py:94-96`).
-- `hotel_search` hoặc `flight_search` khi trip đang mở và draft đều không có ngày, ngày đó đã qua hoặc sai luật: lưu thẻ chờ ngày `need_dates` thay vì tìm (`src/orchestration/flows/booking.py:62-64`). Vé luôn có nơi đi: nơi người dùng nói trong tin nhắn, rồi trip đang mở, `request_draft`, thành phố hiện tại (`default_origin`), cuối cùng là Hà Nội. Nơi người dùng tự nói được lưu vào `request_draft`, thành phố hiện tại thì không.
-- `edit_plan` khi không có trip đang mở có plan: trả câu cố định "Hãy mở chuyến đi bạn muốn thay đổi rồi nhắn lại cho mình nhé." (`src/orchestration/flows/edit_plan.py:56-57`).
+- Orchestrator hỏi lại vì chưa rõ câu hỏi (`needs_clarification`): lưu `advice` với `metadata = {"clarify": true}` (`src/orchestration/orchestrator.py:111-114`).
+- Orchestrator chọn một flow không có trong `CATALOG` (kể cả `web_lookup` cũ), hoặc không chọn được flow nào sau một lần sửa: chạy `normal_answer` với `NoParams`, không tìm web (`src/orchestration/task_planner.py:128`).
+- Orchestrator chia câu hỏi thành nhiều bước: chỉ bước đầu tiên chạy, các bước sau bị bỏ (`src/orchestration/task_planner.py:125-126`).
+- `discover` khi đã có thẻ hỏi nhu cầu đang mở (người dùng gõ thay vì bấm): đóng thẻ đó rồi gợi ý luôn, không mở thẻ mới (`src/orchestration/flows/discover.py:110-112`).
+- `hotel_search` hoặc `flight_search` khi params, trip đang mở và draft đều không có ngày (khách sạn cần cả `check_in` và `check_out`, vé cần `depart`), ngày đó đã qua hoặc sai luật: lưu thẻ chờ ngày `need_dates` thay vì tìm (`src/orchestration/flows/booking.py:125-126`). Vé mặc định là khứ hồi: có `depart` mà không có ngày về (từ params, trip hay draft) thì cũng mở thẻ, toggle ở Khứ hồi và `depart` điền sẵn (`src/orchestration/flows/booking.py:122-124`); chỉ tìm luôn khi có ngày về hoặc `trip_type` là `one_way`. `one_way` bỏ mọi ngày về, kể cả của trip hay draft và của chính params (`src/orchestration/flows/booking.py:101-102`). Thẻ lưu `prefill` (nơi đi, nơi đến, loại vé, ngày đã biết) để frontend điền sẵn. Ngày lấy từ params được lưu vào `request_draft` khi draft chưa có ngày. Vé luôn có nơi đi: `origin` của params, rồi trip đang mở, `request_draft`, thành phố hiện tại (`default_origin`), cuối cùng là Hà Nội. `origin` của params chỉ được lưu vào `request_draft` khi khác nơi đi đã biết và có trong tin nhắn (so không dấu, `fold_place`), để nơi đi orchestrator chép lại từ draft không bị lưu lại; thành phố hiện tại thì không bao giờ lưu (`src/orchestration/flows/booking.py:105-112`). Link đặt phòng hoặc đặt vé lấy nơi đến theo thứ tự: `place` / `destination` của params, nơi model trả về, rồi trip đang mở hoặc draft.
+- Bấm Tìm trên thẻ chờ ngày: thẻ đóng với `chosen` (ngày, nơi đi, nơi đến lần tìm sẽ dùng) để frontend hiện card tóm tắt (`_check_follow_up`, `src/orchestration/state_manager.py`). Nơi đi là nơi gửi lên, rồi `prefill.origin`; nơi đến là nơi gửi lên, rồi `prefill.destination`. Nếu một trong hai khác `prefill` (so bằng `fold_place`), `query` của thẻ đang nêu nơi cũ nên code viết lại câu tìm (`rebuilt_query`, `src/orchestration/flows/booking.py`), tiếng Việt khi câu hỏi của thẻ là tiếng Việt. Nơi đến gõ trên thẻ không được lưu vào `request_draft`.
+- `edit_plan` khi không có trip đang mở có plan: trả câu cố định "Hãy mở chuyến đi bạn muốn thay đổi rồi nhắn lại cho mình nhé." (`src/orchestration/flows/edit_plan.py:56-58`).
 
 ## Ranh giới dễ nhầm
 

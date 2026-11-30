@@ -31,6 +31,11 @@ describe("parseSse", () => {
     expect(events).toEqual([{ type: "token", data: { text: "Hi" } }]);
   });
 
+  it("reads_a_progress_event", async () => {
+    const events = await collect(streamOf(['event: progress\ndata: {"step":"searching_web","detail":"Sapa"}\n\n']));
+    expect(events).toEqual([{ type: "progress", data: { step: "searching_web", detail: "Sapa" } }]);
+  });
+
   it("decodes_vietnamese_split_inside_a_multibyte_character", async () => {
     const bytes = new TextEncoder().encode('event: token\ndata: {"text":"Đà Lạt"}\n\n');
     const insideD = 'event: token\ndata: {"text":"'.length + 1;

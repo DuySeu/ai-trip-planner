@@ -6,15 +6,31 @@ import type { Message } from "../api/api.types.ts";
 import { DOMESTIC_TRIP_ID, HOTEL_CARDS, LIGHTNING_MODEL, SEED_CONVERSATION_ID } from "../mocks/fixtures.ts";
 import { mockDb } from "../mocks/mockDb.ts";
 import { server } from "../mocks/server.ts";
-import { addDays, todayInVietnam } from "../format/dates.ts";
+import { addDays, formatDateRange, formatDay, todayInVietnam } from "../format/dates.ts";
 import { fakeIpLocation } from "../test/ipLocation.ts";
 import { renderApp } from "../test/renderApp.tsx";
 
 const composer = () => screen.getByRole("textbox", { name: "Message" });
+
+// A chat reply made of the given SSE frames; holdMs keeps the stream open after them
+function sseResponse(frames: string[], holdMs = 0) {
+  const encoder = new TextEncoder();
+  const body = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      for (const frame of frames) controller.enqueue(encoder.encode(frame));
+      if (holdMs > 0) await new Promise((resolve) => setTimeout(resolve, holdMs));
+      controller.close();
+    },
+  });
+  return new HttpResponse(body, { headers: { "Content-Type": "text/event-stream" } });
+}
 const LIGHTNING = LIGHTNING_MODEL;
 const VNEXPRESS = { n: 1, title: "VnExpress", url: "https://vnexpress.net/a" };
 // The seeded conversation, as the mock server keeps it
 const seeded = () => mockDb.conversations.find((c) => c.id === SEED_CONVERSATION_ID) ?? expect.unreachable("no seeded conversation");
+// A ticket dates card and the prefill the backend gives it
+const FLIGHT_CARD = { kind: "flight", status: "need_dates", query: "flights to Hue" };
+const FLIGHT_PREFILL = { origin: "Hà Nội", destination: "Huế", trip_type: "round_trip" };
 
 // Ask the chat to plan a trip and wait for the form it answers with
 async function askToPlan(user: ReturnType<typeof renderApp>["user"]) {
@@ -97,6 +113,41 @@ describe("ChatPanel", () => {
     await user.type(composer(), "Is December cold in Hà Nội?{Enter}");
     expect(await screen.findByText("Thinking...")).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByText("Thinking...")).not.toBeInTheDocument(), { timeout: 2000 });
+  });
+
+  it("shows_each_step_then_collapses_when_text_starts", async () => {
+    mockDb.tokenGapMs = 150;
+    const { user } = renderApp("/chat");
+    await screen.findByRole("heading", { name: "Where would you like to go?" });
+    await user.type(composer(), "Is December cold in Hà Nội?{Enter}");
+    expect(await screen.findByText("Checking the question")).toBeInTheDocument();
+    expect(await screen.findByText("Searching the web")).toBeInTheDocument();
+    expect(screen.getByText("Is December cold in Hà Nội?", { selector: "li span" })).toBeInTheDocument();
+    expect(await screen.findByText("4 steps done", {}, { timeout: 2000 })).toBeInTheDocument();
+    expect(screen.queryByText("Checking the question")).not.toBeInTheDocument();
+  });
+
+  it("unknown_step_shows_the_generic_label", async () => {
+    server.use(http.post(apiUrl("/chat"), () => sseResponse(['event: progress\ndata: {"step":"brand_new_step","detail":null}\n\n'], 3000)));
+    const { user } = renderApp("/chat");
+    await screen.findByRole("heading", { name: "Where would you like to go?" });
+    await user.type(composer(), "hello{Enter}");
+    expect(await screen.findByText("Working")).toBeInTheDocument();
+  });
+
+  it("error_after_steps_shows_the_banner_not_the_steps", async () => {
+    const frames = [
+      'event: progress\ndata: {"step":"checking_message","detail":null}\n\n',
+      'event: progress\ndata: {"step":"understanding_request","detail":null}\n\n',
+      'event: error\ndata: {"code":"llm_unavailable","message":"busy"}\n\n',
+      "event: done\ndata: {}\n\n",
+    ];
+    server.use(http.post(apiUrl("/chat"), () => sseResponse(frames)));
+    const { user } = renderApp("/chat");
+    await screen.findByRole("heading", { name: "Where would you like to go?" });
+    await user.type(composer(), "hello{Enter}");
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.queryByText("Understanding the request")).not.toBeInTheDocument();
   });
 
   it("empty_chat_shows_welcome_and_example_sends_it", async () => {
@@ -714,6 +765,7 @@ describe("ChatPanel with the visitor's location", () => {
     await waitForCity();
     expect(field).toHaveValue(CITY);
     await user.type(screen.getByLabelText("Depart"), addDays(todayInVietnam(), 10));
+    await user.type(screen.getByLabelText("Return"), addDays(todayInVietnam(), 12));
     const watch = watchChatBodies();
     await user.click(screen.getByRole("button", { name: "Search" }));
     await waitFor(() => expect(watch.bodies).toHaveLength(1));
@@ -729,6 +781,7 @@ describe("ChatPanel with the visitor's location", () => {
     await user.clear(field);
     await user.type(field, "Huế");
     await user.type(screen.getByLabelText("Depart"), addDays(todayInVietnam(), 10));
+    await user.type(screen.getByLabelText("Return"), addDays(todayInVietnam(), 12));
     const watch = watchChatBodies();
     await user.click(screen.getByRole("button", { name: "Search" }));
     await waitFor(() => expect(watch.bodies).toHaveLength(1));
@@ -750,6 +803,138 @@ describe("ChatPanel with the visitor's location", () => {
     addMessage("booking_search", { kind: "flight", status: "need_dates", query: "flights to Da Nang" }, "When do you want to travel?");
     renderApp(`/chat/${SEED_CONVERSATION_ID}`);
     expect(await screen.findByLabelText("Starting from")).toHaveValue("Hà Nội");
+  });
+
+  it("flight_dates_card_prefers_the_prefill_origin", async () => {
+    addMessage("booking_search", { ...FLIGHT_CARD, prefill: { ...FLIGHT_PREFILL, origin: "Cần Thơ" } }, "When?");
+    renderApp(`/chat/${SEED_CONVERSATION_ID}`);
+    expect(await screen.findByLabelText("Starting from")).toHaveValue("Cần Thơ");
+  });
+
+  it("flight_card_starts_on_round_trip_and_needs_a_return", async () => {
+    addMessage("booking_search", { ...FLIGHT_CARD, prefill: FLIGHT_PREFILL }, "When?");
+    const { user } = renderApp(`/chat/${SEED_CONVERSATION_ID}`);
+    expect(await screen.findByRole("switch", { name: "Round trip" })).toHaveAttribute("aria-checked", "true");
+    await user.type(screen.getByLabelText("Depart"), addDays(todayInVietnam(), 10));
+    const watch = watchChatBodies();
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Pick a return date, or switch to one way.");
+    expect(watch.bodies).toHaveLength(0);
+    watch.stop();
+  });
+
+  it("one_way_toggle_clears_the_return_and_sends_null", async () => {
+    addMessage("booking_search", { ...FLIGHT_CARD, prefill: FLIGHT_PREFILL }, "When?");
+    const { user } = renderApp(`/chat/${SEED_CONVERSATION_ID}`);
+    const depart = addDays(todayInVietnam(), 10);
+    await user.type(await screen.findByLabelText("Depart"), depart);
+    await user.type(screen.getByLabelText("Return"), addDays(depart, 3));
+    await user.click(screen.getByRole("switch", { name: "Round trip" }));
+    expect(screen.queryByLabelText("Return")).not.toBeInTheDocument();
+    const watch = watchChatBodies();
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    await waitFor(() => expect(watch.bodies).toHaveLength(1));
+    expect(watch.bodies[0]).toMatchObject({ dates: { depart, return: null } });
+    watch.stop();
+  });
+
+  it("one_way_prefill_starts_with_the_switch_off", async () => {
+    addMessage("booking_search", { ...FLIGHT_CARD, prefill: { ...FLIGHT_PREFILL, trip_type: "one_way" } }, "When?");
+    renderApp(`/chat/${SEED_CONVERSATION_ID}`);
+    expect(await screen.findByRole("switch", { name: "Round trip" })).toHaveAttribute("aria-checked", "false");
+    expect(screen.queryByLabelText("Return")).not.toBeInTheDocument();
+  });
+
+  it("card_prefills_destination_and_depart_from_prefill", async () => {
+    const depart = addDays(todayInVietnam(), 10);
+    addMessage("booking_search", { ...FLIGHT_CARD, prefill: { ...FLIGHT_PREFILL, dates: { depart, return: null } } }, "When?");
+    renderApp(`/chat/${SEED_CONVERSATION_ID}`);
+    expect(await screen.findByLabelText("Destination")).toHaveValue("Huế");
+    expect(screen.getByLabelText("Depart")).toHaveValue(depart);
+  });
+
+  it("edited_destination_is_sent", async () => {
+    addMessage("booking_search", { ...FLIGHT_CARD, prefill: FLIGHT_PREFILL }, "When?");
+    const { user } = renderApp(`/chat/${SEED_CONVERSATION_ID}`);
+    const field = await screen.findByLabelText("Destination");
+    await user.clear(field);
+    await user.type(field, "Đà Nẵng");
+    const depart = addDays(todayInVietnam(), 10);
+    await user.type(screen.getByLabelText("Depart"), depart);
+    await user.type(screen.getByLabelText("Return"), addDays(depart, 2));
+    const watch = watchChatBodies();
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    await waitFor(() => expect(watch.bodies).toHaveLength(1));
+    expect(watch.bodies[0]).toMatchObject({ destination: "Đà Nẵng" });
+    expect(watch.bodies[0]).not.toHaveProperty("origin");
+    watch.stop();
+  });
+
+  it("cleared_destination_is_not_sent", async () => {
+    addMessage("booking_search", { ...FLIGHT_CARD, prefill: FLIGHT_PREFILL }, "When?");
+    const { user } = renderApp(`/chat/${SEED_CONVERSATION_ID}`);
+    await user.clear(await screen.findByLabelText("Destination"));
+    const depart = addDays(todayInVietnam(), 10);
+    await user.type(screen.getByLabelText("Depart"), depart);
+    await user.type(screen.getByLabelText("Return"), addDays(depart, 2));
+    const watch = watchChatBodies();
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    await waitFor(() => expect(watch.bodies).toHaveLength(1));
+    expect(watch.bodies[0]).not.toHaveProperty("destination");
+    watch.stop();
+  });
+
+  it("hotel_card_shows_a_place_to_stay_field_prefilled", async () => {
+    addMessage("booking_search", { kind: "hotel", status: "need_dates", query: "hotels", prefill: { destination: "Đà Lạt" } }, "When?");
+    renderApp(`/chat/${SEED_CONVERSATION_ID}`);
+    expect(await screen.findByLabelText("Place to stay")).toHaveValue("Đà Lạt");
+    expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+  });
+
+  it("flight_summary_shows_route_dates_and_footer_after_search", async () => {
+    addMessage("booking_search", { ...FLIGHT_CARD, prefill: FLIGHT_PREFILL }, "When?");
+    const { user } = renderApp(`/chat/${SEED_CONVERSATION_ID}`);
+    const depart = addDays(todayInVietnam(), 10);
+    await user.type(await screen.findByLabelText("Depart"), depart);
+    await user.type(screen.getByLabelText("Return"), addDays(depart, 3));
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    const summary = within(await screen.findByRole("region", { name: "Huế" }));
+    expect(summary.getByText("From Hà Nội to Huế")).toBeInTheDocument();
+    expect(summary.getByText(formatDateRange(depart, addDays(depart, 3), "en").replace(/\s+/g, " "))).toBeInTheDocument();
+    expect(summary.getByText("Searched with these choices")).toBeInTheDocument();
+  });
+
+  it("one_way_summary_says_one_way", async () => {
+    const depart = addDays(todayInVietnam(), 10);
+    const chosen = { dates: { depart, return: null }, origin: "Hà Nội", destination: "Huế" };
+    addMessage("booking_search", { ...FLIGHT_CARD, status: "done", prefill: FLIGHT_PREFILL, chosen }, "When?");
+    renderApp(`/chat/${SEED_CONVERSATION_ID}`);
+    const summary = within(await screen.findByRole("region", { name: "Huế" }));
+    expect(summary.getByText(`${formatDay(depart, "en")} · One way`)).toBeInTheDocument();
+  });
+
+  it("hotel_summary_shows_place_dates_and_nights", async () => {
+    const checkIn = addDays(todayInVietnam(), 10);
+    const chosen = { dates: { check_in: checkIn, check_out: addDays(checkIn, 3) }, destination: "Đà Lạt" };
+    addMessage("booking_search", { kind: "hotel", status: "done", query: "hotels", prefill: { destination: "Đà Lạt" }, chosen }, "When?");
+    renderApp(`/chat/${SEED_CONVERSATION_ID}`);
+    const summary = within(await screen.findByRole("region", { name: "Đà Lạt" }));
+    expect(summary.getByText(`${formatDateRange(checkIn, addDays(checkIn, 3), "en")} · 3 nights`.replace(/\s+/g, " "))).toBeInTheDocument();
+  });
+
+  it("summary_without_destination_uses_the_kind_as_title", async () => {
+    const depart = addDays(todayInVietnam(), 10);
+    const chosen = { dates: { depart, return: null }, origin: "Hà Nội", destination: null };
+    addMessage("booking_search", { ...FLIGHT_CARD, status: "done", chosen }, "When?");
+    renderApp(`/chat/${SEED_CONVERSATION_ID}`);
+    expect(await screen.findByRole("region", { name: "Flight tickets" })).toBeInTheDocument();
+  });
+
+  it("legacy_done_card_shows_the_one_line", async () => {
+    addMessage("booking_search", { ...FLIGHT_CARD, status: "done" }, "When?");
+    renderApp(`/chat/${SEED_CONVERSATION_ID}`);
+    expect(await screen.findByText("Dates sent")).toBeInTheDocument();
+    expect(screen.queryByText("Searched with these choices")).not.toBeInTheDocument();
   });
 
   it("new_trip_form_opened_before_the_location_shows_the_city_when_it_arrives", async () => {

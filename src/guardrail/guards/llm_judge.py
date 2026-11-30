@@ -7,7 +7,7 @@ from typing import ClassVar
 from pydantic import BaseModel, Field, ValidationError
 
 from core.exceptions import InvalidLLMOutput
-from models.model_router import extract_json_object
+from utils.validators import extract_json_object
 
 from ..registry import CommonParams, GuardDeps, register_guard, require_router
 from ..types import Action, GuardContext, GuardResult, Stage

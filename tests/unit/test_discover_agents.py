@@ -6,12 +6,10 @@ from datetime import UTC, date, datetime
 from typing import Any
 
 from agents.destination_suggest_agent import DestinationSuggestAgent
-from agents.trip_draft_agent import TripDraftAgent, drop_past_dates
 from core.constants import ModelId
 from domain.discovery import (
     MAX_CARDS,
     SuggestionsReply,
-    TripFormExtract,
 )
 from models.model_router import CallContext, ModelRouter
 from tests.fakes import FakeProvider, FakeSink
@@ -29,7 +27,7 @@ def make_router(provider: FakeProvider) -> tuple[ModelRouter, FakeSink]:
     sink = FakeSink()
     router = ModelRouter(
         llm=provider,
-        models={"trip_draft": [MODEL], "suggest_destinations": [MODEL], "repair": [MODEL]},
+        models={"suggest_destinations": [MODEL], "repair": [MODEL]},
         sink=sink,
         reset_hour_utc=0,
         now=lambda: datetime(2026, 11, 17, 15, 0, tzinfo=UTC),
@@ -61,26 +59,6 @@ def suggest(provider: FakeProvider, known: frozenset[int] = frozenset({1})) -> S
 
 def user_content(provider: FakeProvider, call: int = 0) -> str:
     return provider.calls[call][0][0]["content"]
-
-
-def test_trip_draft_prompt_holds_today_draft_conversation_and_request_in_order():
-    provider = FakeProvider(["{}"])
-    router, _ = make_router(provider)
-    TripDraftAgent(router).run(DRAFT, TODAY, CONVERSATION, "somewhere warm", CTX)
-    content = user_content(provider)
-    assert "<today>2026-11-17</today>" in content
-    assert f"<draft>\n{json.dumps(DRAFT)}\n</draft>" in content
-    assert CONVERSATION in content
-    assert "<request>\nsomewhere warm\n</request>" in content
-    assert "<sources>" not in content
-    assert content.index("<draft>") < content.index("<conversation>") < content.index("<request>")
-
-
-def test_trip_draft_prompt_leaves_out_an_empty_conversation():
-    provider = FakeProvider(["{}"])
-    router, _ = make_router(provider)
-    TripDraftAgent(router).run(DRAFT, TODAY, "", "somewhere warm", CTX)
-    assert "<conversation>" not in user_content(provider)
 
 
 def test_suggest_agent_makes_one_suggest_call_and_returns_the_cards():
@@ -144,40 +122,3 @@ def test_suggest_agent_repairs_once_when_no_usable_card_is_left():
     assert len(provider.calls) == 2
     assert [r.purpose for r in sink.logs] == ["suggest_destinations", "repair"]
     assert "country_code" in provider.calls[1][0][2]["content"]
-
-
-def test_trip_draft_agent_makes_one_call_and_returns_the_extract():
-    answer = json.dumps({"destination_name": "Hải Phòng", "length_days": 3, "origin": "Hà Nội"})
-    provider = FakeProvider([answer])
-    router, sink = make_router(provider)
-    result = TripDraftAgent(router).run(DRAFT, TODAY, CONVERSATION, "tạo plan trip", CTX)
-    assert result == TripFormExtract(destination_name="Hải Phòng", length_days=3, origin="Hà Nội")
-    assert len(provider.calls) == 1
-    assert [r.purpose for r in sink.logs] == ["trip_draft"]
-    content = user_content(provider)
-    assert "<today>2026-11-17</today>" in content
-    assert CONVERSATION in content
-    assert "<request>\ntạo plan trip\n</request>" in content
-
-
-def test_trip_draft_prompt_hides_destination_and_shows_destination_name():
-    provider = FakeProvider(["{}"])
-    router, _ = make_router(provider)
-    TripDraftAgent(router).run(DRAFT, TODAY, CONVERSATION, "plan a trip", CTX)
-    system = provider.calls[0][1]
-    assert '"destination_name"' in system
-    assert '"destination"' not in system
-    assert '"length_days"' in system
-
-
-def test_drop_past_dates_removes_dates_before_today():
-    extract = TripFormExtract(
-        start_date=date(2026, 11, 16), end_date=date(2026, 11, 18), length_days=3
-    )
-    result = drop_past_dates(extract, TODAY)
-    assert (result.start_date, result.end_date, result.length_days) == (None, None, 3)
-
-
-def test_drop_past_dates_keeps_future_dates():
-    extract = TripFormExtract(start_date=TODAY, end_date=date(2026, 11, 19))
-    assert drop_past_dates(extract, TODAY) == extract

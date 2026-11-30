@@ -46,6 +46,11 @@ export function scriptReply({ content, trip, conversation, followUp = null, defa
   const say = (en: string, vi: string): ChatEvent[] =>
     (isVi ? vi : en).split(/(?<= )/).map((text) => ({ type: "token", data: { text } }));
   const done: ChatEvent = { type: "done", data: {} };
+  // The progress steps the real flow reports, as [code, detail?]
+  const progress = (...steps: [string, string?][]): ChatEvent[] =>
+    steps.map(([step, detail]) => ({ type: "progress", data: { step, detail: detail ?? null } }));
+  // A typed message is checked and routed before its flow runs; a card press skips both
+  const routed = followUp ? [] : progress(["checking_message"], ["understanding_request"]);
   const meta = (metadata: MessageMetadata, messageId: string | null = null): ChatEvent => ({
     type: "metadata",
     data: { message_id: messageId, metadata },
@@ -54,6 +59,8 @@ export function scriptReply({ content, trip, conversation, followUp = null, defa
     intent: "discover",
     updatedTrip: null,
     events: [
+      ...routed,
+      ...progress(["searching_web", "beach December · biển tháng 12"], ["suggesting_destinations"]),
       ...say(
         "Here are three places that fit what you told me. Costs are rough estimates per person.",
         "Đây là ba nơi hợp với những gì bạn kể. Chi phí là ước tính cho mỗi người.",
@@ -66,6 +73,8 @@ export function scriptReply({ content, trip, conversation, followUp = null, defa
     intent: "booking_search",
     updatedTrip: null,
     events: [
+      ...routed,
+      ...progress([kind === "hotel" ? "searching_hotels" : "searching_flights", query], ["writing_options"]),
       ...say(
         "Prices are a guide from booking sites and change with your dates. Check the page before you book.",
         "Giá tham khảo từ các trang đặt chỗ và thay đổi theo ngày. Bạn xem trang gốc trước khi đặt nhé.",
@@ -99,6 +108,7 @@ export function scriptReply({ content, trip, conversation, followUp = null, defa
       intent: "create_trip",
       updatedTrip: null,
       events: [
+        ...routed,
         { type: "metadata", data: { message_id: crypto.randomUUID(), metadata: { status: "open", draft, trip_id: null } } },
         done,
       ],
@@ -112,15 +122,27 @@ export function scriptReply({ content, trip, conversation, followUp = null, defa
     const start = trip?.start_date ?? draft.start_date ?? null;
     const end = trip?.end_date ?? draft.end_date ?? null;
     if (kind === "hotel" && start && end) return results(kind, content, { check_in: start, check_out: end });
-    if (kind === "flight" && start) return results(kind, content, { depart: start, return: end });
+    if (kind === "flight" && start && end) return results(kind, content, { depart: start, return: end });
+    // A ticket is a round trip: a start date alone opens the card with it filled in
+    const destination = trip?.destination.name ?? draft.destination?.name ?? null;
+    const prefill =
+      kind === "hotel"
+        ? { destination }
+        : {
+            origin: trip?.origin ?? draft.origin ?? defaultOrigin,
+            destination,
+            trip_type: "round_trip" as const,
+            ...(start ? { dates: { depart: start, return: null } } : {}),
+          };
     return {
       intent: "booking_search",
       updatedTrip: null,
       events: [
+        ...routed,
         ...(kind === "hotel"
           ? say("Which dates do you want to stay?", "Bạn định nhận phòng và trả phòng ngày nào?")
-          : say("When do you want to travel?", "Bạn định đi ngày nào?")),
-        meta({ kind, status: "need_dates", query: content }, crypto.randomUUID()),
+          : say("When do you want to go and come back?", "Bạn định đi và về ngày nào?")),
+        meta({ kind, status: "need_dates", query: content, prefill }, crypto.randomUUID()),
         done,
       ],
     };
@@ -139,7 +161,11 @@ export function scriptReply({ content, trip, conversation, followUp = null, defa
       return {
         intent: "discover",
         updatedTrip: null,
-        events: [meta({ kind: "questionnaire", status: "open", step: missing - 1, answers, choices: {} }, crypto.randomUUID()), done],
+        events: [
+          ...routed,
+          meta({ kind: "questionnaire", status: "open", step: missing - 1, answers, choices: {} }, crypto.randomUUID()),
+          done,
+        ],
       };
     }
     return suggestions;
@@ -151,7 +177,7 @@ export function scriptReply({ content, trip, conversation, followUp = null, defa
     return {
       intent: "edit_plan",
       updatedTrip: null,
-      events: [{ type: "error", data: { code: "conflict", message: "The plan is being regenerated." } }, done],
+      events: [...routed, { type: "error", data: { code: "conflict", message: "The plan is being regenerated." } }, done],
     };
   }
 
@@ -187,6 +213,8 @@ export function scriptReply({ content, trip, conversation, followUp = null, defa
         intent: "edit_plan",
         updatedTrip: { ...trip, plan, plan_revision: revision },
         events: [
+          ...routed,
+          ...progress(["editing_plan"]),
           { type: "plan", data: { plan_revision: revision } },
           ...say(`Done. Changed: the way there is now ${next.summary}.`, `Xong. Đã đổi: chiều đi giờ là ${next.summary}.`),
           done,
@@ -201,6 +229,8 @@ export function scriptReply({ content, trip, conversation, followUp = null, defa
       intent: "edit_plan",
       updatedTrip: { ...trip, status: "researching", stage: "researching" },
       events: [
+        ...routed,
+        ...progress(["editing_plan"]),
         ...say(
           "Re-planning started. The current plan stays here until the new one is ready.",
           "Đã bắt đầu lập lại kế hoạch. Kế hoạch hiện tại vẫn ở đây cho tới khi bản mới xong.",
@@ -215,6 +245,8 @@ export function scriptReply({ content, trip, conversation, followUp = null, defa
     intent: "advice",
     updatedTrip: null,
     events: [
+      ...routed,
+      ...progress(["searching_web", content], ["writing_answer"]),
       ...say(
         "Good question. The weather looks dry for most of the trip, so outdoor plans should hold. Bring a light jacket for the evenings.",
         "Câu hỏi hay. Thời tiết khá khô trong phần lớn chuyến đi nên các hoạt động ngoài trời vẫn ổn. Nhớ mang áo khoác mỏng cho buổi tối.",

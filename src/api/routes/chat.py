@@ -192,7 +192,9 @@ def send_message(body: SendMessageBody, deps: Deps, chat_deps: ChatDepsDep) -> S
         if body.discover_message_id is not None:
             follow_up = FollowUp(body.discover_message_id, "discover")
         elif body.booking_message_id is not None:
-            follow_up = FollowUp(body.booking_message_id, "booking", body.dates, body.origin)
+            follow_up = FollowUp(
+                body.booking_message_id, "booking", body.dates, body.origin, body.destination
+            )
         turn = prepare_message(
             conn,
             conversation_id,

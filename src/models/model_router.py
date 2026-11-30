@@ -12,16 +12,16 @@ from datetime import datetime, timedelta
 from typing import Any, Literal, NoReturn, Protocol
 from uuid import UUID
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 
 from core.exceptions import InvalidLLMOutput, LLMBudgetExceeded, LLMUnavailable, QuotaExhausted
 from db.repositories.llm_calls import LlmCallRecord
 from models.llm_factory import Embedder, LLMProvider, LLMResponse, ProviderCallError
+from utils.validators import parse_json_as
 
 Purpose = Literal[
     "orchestrate",
     "guard",
-    "trip_draft",
     "suggest_destinations",
     "normal_answer",
     "advice",
@@ -43,7 +43,6 @@ MAX_ERROR_CHARS = 300
 STEPS: Mapping[Purpose, str] = {
     "orchestrate": "pick the chat flow",
     "guard": "check the chat message is about travel",
-    "trip_draft": "read the chat for the trip draft",
     "suggest_destinations": "suggest destinations",
     "normal_answer": "write the chat reply",
     "advice": "write the chat reply from web sources",
@@ -59,7 +58,6 @@ CHAT_PURPOSES: frozenset[Purpose] = frozenset(
     {
         "normal_answer",
         "advice",
-        "trip_draft",
         "suggest_destinations",
         "hotel_options",
         "flight_options",
@@ -368,22 +366,6 @@ class JsonResult[T: BaseModel]:
     model_id: str
 
 
-# The first JSON object in the text, skipping prose and code fences, or the reasons there is none
-def extract_json_object(text: str | None) -> tuple[dict[str, Any] | None, list[str]]:
-    if not text or not text.strip():
-        return None, ["response: empty, expected one JSON object"]
-    start = text.find("{")
-    if start == -1:
-        return None, ["response: no JSON object found"]
-    try:
-        data, _ = json.JSONDecoder().raw_decode(text, start)
-    except json.JSONDecodeError as e:
-        return None, [f"response: invalid or truncated JSON ({e.msg} at char {e.pos})"]
-    if not isinstance(data, dict):
-        return None, [f"response: expected a JSON object, got {type(data).__name__}"]
-    return data, []
-
-
 # Call the models of the purpose in order; each gets one repair call showing its answer and the errors
 def call_json[T: BaseModel](
     router: ModelRouter,
@@ -422,16 +404,7 @@ def call_json[T: BaseModel](
                 )
             except LLMUnavailable:
                 break
-            data, errors = extract_json_object(response.answer)
-            value: T | None = None
-            if data is not None:
-                try:
-                    value = schema.model_validate(data)
-                except ValidationError as e:
-                    errors = [
-                        f"{'.'.join(str(part) for part in err['loc']) or '(root)'}: {err['msg']}"
-                        for err in e.errors()
-                    ]
+            value, errors = parse_json_as(response.answer, schema)
             if value is not None:
                 errors = check(value) if check else []
                 if not errors:

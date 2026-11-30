@@ -82,6 +82,31 @@ describe("useChatStream", () => {
     expect(result.current.state).toEqual({ kind: "idle", hasUpdatedPlan: false });
   });
 
+  it("collects_progress_steps_in_order_while_streaming", async () => {
+    mockDb.tokenGapMs = 30;
+    const { result } = renderHook(
+      () => useChatStream(SEED_CONVERSATION_ID, { tripId: null, planRevision: null, ensureConversation: async () => "x" }),
+      { wrapper },
+    );
+    let sent: Promise<boolean> = Promise.resolve(false);
+    act(() => {
+      sent = result.current.send("Is December cold in Hà Nội?");
+    });
+    await waitFor(() => {
+      const state = result.current.state;
+      expect(state.kind === "streaming" && state.steps.map((s) => s.step)).toEqual([
+        "checking_message",
+        "understanding_request",
+        "searching_web",
+        "writing_answer",
+      ]);
+    });
+    await act(async () => {
+      await sent;
+    });
+    expect(result.current.state).toEqual({ kind: "idle", hasUpdatedPlan: false });
+  });
+
   it("creates_the_conversation_on_first_send", async () => {
     let created = 0;
     const { result } = renderHook(

@@ -28,6 +28,7 @@ import { useCurrentLocation } from "../api/location.ts";
 import { useModels } from "../api/models.ts";
 import { sourcesOf } from "../chat/citations.ts";
 import { useChatStream } from "../chat/useChatStream.ts";
+import { ChatProgress } from "./ChatProgress.tsx";
 import { formatDay } from "../format/dates.ts";
 import { codeKey, errorKey } from "../i18n/errorKey.ts";
 import { type MessageKey, useLanguage, useT } from "../i18n/LanguageProvider.tsx";
@@ -265,12 +266,16 @@ export function ChatPanel({ header, conversationId, trip, disabledReason, onConv
       return (
         <BookingDates
           messageId={message.id}
-          kind={meta.kind}
-          isOpen={meta.status === "need_dates"}
+          meta={meta}
           isBusy={isStreaming}
           defaultOrigin={trip?.origin ?? conversation.data?.request_draft?.origin ?? city ?? DEFAULT_ORIGIN}
-          onSearch={(dates, origin) =>
-            void chat.send(t("booking.searchMessage"), { booking_message_id: message.id, dates, ...(origin ? { origin } : {}) })
+          onSearch={(dates, origin, destination) =>
+            void chat.send(t("booking.searchMessage"), {
+              booking_message_id: message.id,
+              dates,
+              ...(origin ? { origin } : {}),
+              ...(destination ? { destination } : {}),
+            })
           }
         />
       );
@@ -431,20 +436,12 @@ export function ChatPanel({ header, conversationId, trip, disabledReason, onConv
               </li>
               <li className={ASSISTANT}>
                 <span className="sr-only">{t("chat.assistant")}: </span>
-                {state.text ? (
+                <ChatProgress steps={state.steps} isAnswering={state.text !== "" || state.metadata !== null} />
+                {state.text && (
                   <p className={TEXT}>
                     {state.text}
                     <span className="ml-0.5 inline-block h-4 w-2 bg-muted-foreground align-[-2px]" aria-hidden="true" />
                   </p>
-                ) : (
-                  state.metadata === null && (
-                    <p className="flex min-h-9 items-center gap-2 text-sm font-medium text-muted-foreground">
-                      <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-accent text-accent-foreground">
-                        <Sparkles size={16} strokeWidth={1.75} aria-hidden="true" className="animate-breathe" />
-                      </span>
-                      <span className="animate-breathe">{t("chat.thinking")}</span>
-                    </p>
-                  )
                 )}
                 {renderMetadata(streamed)}
                 {state.hasUpdatedPlan && <p className={PLAN_UPDATED}>{t("chat.planUpdated")}</p>}

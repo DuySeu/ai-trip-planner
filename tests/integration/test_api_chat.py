@@ -83,7 +83,7 @@ def test_chat_post_streams_sse_events_ending_with_done(db_pool, db_conn, convers
     events = send(client, conversation.id, "  Is Da Lat cold in December?  ")
 
     assert events[-1] == ("done", {})
-    assert {name for name, _ in events[:-1]} == {"token"}
+    assert {name for name, _ in events[:-1]} == {"progress", "token"}
     assert "".join(data["text"] for _, data in events if "text" in data) == ANSWER
     saved = messages.recent_messages(db_conn, conversation.id, 5)
     assert [(m.role, m.content, m.intent) for m in saved] == [
@@ -157,6 +157,7 @@ def test_discovery_flow_opens_a_card_takes_an_answer_then_suggests(db_pool, db_c
     ]
     client, rig = chat_client(db_pool, script)
     events = send(client, conversation.id, "Warm beach, no idea where")
+    events = [(name, data) for name, data in events if name != "progress"]
     assert [name for name, _ in events] == ["metadata", "done"]
     card_id = events[0][1]["message_id"]
     assert events[0][1]["metadata"] == QUESTIONNAIRE
@@ -236,6 +237,27 @@ def test_chat_booking_follow_up_with_past_dates_is_422_json(db_pool, db_conn, co
     assert "past" in response.json()["error"]["message"]
 
 
+def test_chat_booking_follow_up_passes_the_destination(db_pool, db_conn, conversation):
+    meta = {"kind": "hotel", "status": "need_dates", "query": "hotel", "prefill": {}}
+    card_row = messages.add_message(
+        db_conn, conversation.id, "assistant", "When?", "booking_search", meta
+    )
+    client, _ = chat_client(db_pool, [json.dumps({"reply": "Ok.", "cards": []})])
+    response = client.post(
+        "/chat",
+        json={
+            "conversation_id": str(conversation.id),
+            "content": "Search",
+            "booking_message_id": str(card_row.id),
+            "dates": {"check_in": "2026-12-20", "check_out": "2026-12-22"},
+            "destination": "Đà Lạt",
+        },
+    )
+    assert response.status_code == 200
+    saved = messages.get_message(db_conn, card_row.id).metadata
+    assert saved is not None and saved["chosen"]["destination"] == "Đà Lạt"
+
+
 def test_chat_follow_up_on_another_conversation_is_404(db_pool, db_conn, conversation):
     other = conversations.create_conversation(db_conn, conversation.user_id, None)
     card_row = messages.add_message(db_conn, other.id, "assistant", "", "discover", QUESTIONNAIRE)
@@ -304,7 +326,7 @@ def test_closing_the_stream_early_saves_the_text_sent_so_far(db_pool, db_conn, c
         turn = prepare_message(conn, conversation.id, "Is Da Lat cold?", None, None)
 
     stream = sse_stream(turn, rig.deps)
-    first = next(stream)
+    first = next(frame for frame in stream if not frame.startswith("event: progress\n"))
     assert first.startswith("event: token\n")
     stream.close()
 

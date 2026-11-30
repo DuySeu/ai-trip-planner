@@ -21,7 +21,7 @@ from domain.trip_request import (
 
 MAX_CARDS = 3
 # Fields the model must not see in the schema
-HIDDEN_FIELDS = {"RequestDraft": {"destination"}, "TripFormExtract": {"destination"}}
+HIDDEN_FIELDS = {"RequestDraft": {"destination"}}
 
 
 # Base of every discovery model: immutable
@@ -43,11 +43,6 @@ class RequestDraft(_Frozen):
     budget_scope: BudgetScope | None = None
     language: Language | None = None
     notes: str | None = None
-
-
-# What the model reads off the chat for a trip form; code turns destination_name into a destination
-class TripFormExtract(RequestDraft):
-    destination_name: PlaceText | None = None
 
 
 # The model's answer for an ask or answer turn: what to say, what it learned
@@ -77,6 +72,13 @@ class SuggestionsReply(DiscoveryReply):
 def merge_draft(old: Mapping[str, Any], new: RequestDraft) -> dict[str, Any]:
     learned = {k: v for k, v in new.model_dump(mode="json").items() if v not in (None, [], "")}
     return {**old, **learned}
+
+
+# The draft without its dates when they start before today; the model sometimes invents them
+def drop_past_dates(draft: RequestDraft, today: date) -> RequestDraft:
+    if draft.start_date is not None and draft.start_date < today:
+        return draft.model_copy(update={"start_date": None, "end_date": None})
+    return draft
 
 
 # The cards worth showing: a supported country, and only source ids the research really holds

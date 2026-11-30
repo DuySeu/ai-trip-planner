@@ -13,7 +13,7 @@ from domain.plan_edit import apply_edit
 from domain.plan_rules import check_plan
 from domain.trip_request import TripRequest, budget_total_vnd, today_in_vietnam, validate_request
 from models.model_router import CallContext
-from orchestration.events import ChatEvent, token_events
+from orchestration.events import ChatEvent, progress_event, token_events
 from orchestration.prompt_text import localized
 from orchestration.state_manager import ChatContext
 from planning.plan_editor import propose_edit
@@ -64,6 +64,8 @@ def run(
         raise Conflict("plan is being regenerated")
 
     # Ask for the edit and apply it to a copy; a bad one is answered in words, never saved
+    # The last step: a closed stream stops at a yield, so none may sit between the model and the save
+    yield progress_event("editing_plan")
     try:
         proposal = propose_edit(deps.router, request, plan, data.history, message, call_ctx)
         result = apply_edit(plan, proposal.value, request)

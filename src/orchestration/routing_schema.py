@@ -8,29 +8,57 @@ no architecture) is never rejected by a validator.
 
 from __future__ import annotations
 
-import json
-from collections.abc import Sequence
-from typing import Annotated, Literal
+import logging
+from collections.abc import Mapping, Sequence
+from datetime import date
+from decimal import Decimal
+from types import NoneType, UnionType
+from typing import Annotated, Any, Literal, Union, get_args, get_origin
 
-from pydantic import BaseModel, ConfigDict, StringConstraints, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    ValidationError,
+    field_validator,
+)
+
+from utils.validators import parse_json_as
+
+logger = logging.getLogger(__name__)
 
 NonEmptyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 Architecture = Literal["router", "sequential", "parallel"]
+KINDS: Mapping[type, str] = {str: "text", date: "date", int: "number", Decimal: "number"}
 
 
-# One agent the caller offers for routing; frozen so a validated name cannot be blanked later
+# The params of an agent that takes none
+class NoParams(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+
+# One agent the caller offers for routing; frozen so a validated name cannot be blanked later.
+# params is the flat model its step's params must fit
 class AgentSpec(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     name: NonEmptyStr
     description: NonEmptyStr
+    params: type[BaseModel] = NoParams
 
 
-# One unit of work for one agent
+# One unit of work for one agent; params the model wrote that are not an object become {}
 class RoutingStep(BaseModel):
     id: NonEmptyStr
     agent: NonEmptyStr
     task: NonEmptyStr
+    params: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("params", mode="before")
+    @classmethod
+    def _object_or_empty(cls, value: Any) -> Any:
+        return value if isinstance(value, dict) else {}
 
 
 # How parallel results are merged
@@ -89,6 +117,17 @@ def check_semantics(
         step.model_copy(update={"agent": resolve(step.agent, f"steps[{i}].agent")})
         for i, step in enumerate(output.steps)
     ]
+
+    # Keep only the params that fit the agent's model; a dropped one is logged, never an error
+    models = {spec.name: spec.params for spec in catalog}
+    for i, step in enumerate(steps):
+        model = models.get(step.agent)
+        if model is None:
+            continue
+        kept, dropped = clean_params(model, step.params, f"steps[{i}].params", step.agent)
+        if dropped:
+            logger.info("routing params dropped: %s", "; ".join(dropped))
+        steps[i] = step.model_copy(update={"params": kept})
     aggregation = output.aggregation
     if aggregation is not None and aggregation.agent is not None:
         aggregation = aggregation.model_copy(
@@ -104,7 +143,9 @@ def check_semantics(
     # Status-specific shape
     if output.status == "routed":
         if output.architecture is None:
-            errors.append("architecture: must be router, sequential or parallel when status is routed")
+            errors.append(
+                "architecture: must be router, sequential or parallel when status is routed"
+            )
         elif output.architecture == "router" and len(steps) != 1:
             errors.append(f"steps: router needs exactly 1 step, got {len(steps)}")
         elif output.architecture in ("sequential", "parallel") and len(steps) < 2:
@@ -138,34 +179,63 @@ def check_semantics(
     return normalized, errors
 
 
+# The params that validate one by one against the model, as JSON by alias, plus a note per
+# dropped key; path and agent only name the key in the note
+def clean_params(
+    model: type[BaseModel], raw: Mapping[str, Any], path: str, agent: str
+) -> tuple[dict[str, Any], list[str]]:
+    names = {(field.alias or name): name for name, field in model.model_fields.items()}
+    names.update({name: name for name in model.model_fields})
+    kept: dict[str, Any] = {}
+    dropped: list[str] = []
+    for key, value in raw.items():
+        name = names.get(key)
+        if name is None:
+            dropped.append(f"{path}.{key}: not a param of {agent}")
+            continue
+        try:
+            one = model.model_validate({key: value})
+        except ValidationError as e:
+            dropped.append(f"{path}.{key}: {e.errors()[0]['msg']}")
+            continue
+        kept.update(one.model_dump(mode="json", by_alias=True, include={name}))
+    return kept, dropped
+
+
+# The params of a model as one line for the prompt: "name (kind): description; ..."
+def describe_params(model: type[BaseModel]) -> str:
+    parts = []
+    for name, field in model.model_fields.items():
+        about = f": {field.description}" if field.description else ""
+        parts.append(f"{field.alias or name} ({_kind(field.annotation)}){about}")
+    return "; ".join(parts) or "none"
+
+
 # Extract, validate and semantically check one LLM answer; stop at the first failing layer
 def parse_output(
     text: str | None, catalog: Sequence[AgentSpec]
 ) -> tuple[LLMRoutingOutput | None, list[str]]:
-    # Layer 1: extract the first JSON value starting at the first "{"
-    if not text or not text.strip():
-        return None, ["response: empty, expected one JSON object"]
-    start = text.find("{")
-    if start == -1:
-        return None, ["response: no JSON object found"]
-    try:
-        data, _ = json.JSONDecoder().raw_decode(text, start)
-    except json.JSONDecodeError as e:
-        return None, [f"response: invalid or truncated JSON ({e.msg} at char {e.pos})"]
-    if not isinstance(data, dict):
-        return None, [f"response: expected a JSON object, got {type(data).__name__}"]
-
-    # Layer 2: per-field format
-    try:
-        output = LLMRoutingOutput.model_validate(data)
-    except ValidationError as e:
-        return None, [
-            f"{'.'.join(str(part) for part in err['loc']) or '(root)'}: {err['msg']}"
-            for err in e.errors()
-        ]
+    # Layers 1 and 2: the first JSON object, then per-field format
+    output, errors = parse_json_as(text, LLMRoutingOutput)
+    if output is None:
+        return None, errors
 
     # Layer 3: cross-field logic and agent names
     normalized, errors = check_semantics(output, catalog)
     if errors:
         return None, errors
     return normalized, []
+
+
+# The kind of a params field for the prompt: text, date, number, "one of ..." or "list of ..."
+def _kind(annotation: Any) -> str:
+    origin = get_origin(annotation)
+    if origin is Annotated:
+        return _kind(get_args(annotation)[0])
+    if origin in (Union, UnionType):
+        return _kind(next(arg for arg in get_args(annotation) if arg is not NoneType))
+    if origin is Literal:
+        return f"one of {', '.join(str(arg) for arg in get_args(annotation))}"
+    if origin is tuple:
+        return f"list of {_kind(get_args(annotation)[0]).removeprefix('one of ')}"
+    return KINDS.get(annotation, "text")

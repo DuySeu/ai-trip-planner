@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
+from datetime import date
 from typing import Any
 
 from agents.base_agent import BaseAgent
@@ -19,6 +20,7 @@ from orchestration.routing_schema import (
     LLMRoutingOutput,
     RoutingDecision,
     RoutingMeta,
+    describe_params,
     parse_output,
 )
 
@@ -26,8 +28,15 @@ from orchestration.routing_schema import (
 class OrchestratorAgent(BaseAgent):
     # Decide which agents handle the last user message and how they are arranged; each call goes
     # through the router's classify chain. The parser and repair stay here: errors depend on catalog
+    # today and draft, when given, go before the conversation so the model can fill step params
     def route(
-        self, messages: Sequence[Mapping[str, Any]], catalog: Sequence[AgentSpec], ctx: CallContext
+        self,
+        messages: Sequence[Mapping[str, Any]],
+        catalog: Sequence[AgentSpec],
+        ctx: CallContext,
+        *,
+        today: date | None = None,
+        draft: Mapping[str, Any] | None = None,
     ) -> RoutingDecision:
         # Validate the catalog: non-empty, names unique ignoring case
         if not catalog:
@@ -55,16 +64,24 @@ class OrchestratorAgent(BaseAgent):
 
         # Build the system prompt and the single wrapped user message
         system_prompt = orchestrator_prompt.format(
-            catalog="\n".join(f"- {spec.name}: {spec.description}" for spec in catalog),
+            catalog="\n".join(
+                f"- {spec.name}: {spec.description}\n  params: {describe_params(spec.params)}"
+                for spec in catalog
+            ),
             schema=json.dumps(LLMRoutingOutput.model_json_schema()),
         )
+        known = ""
+        if today is not None:
+            known += f"<today>\n{today.isoformat()}\n</today>\n"
+        if draft is not None:
+            known += f"<draft>\n{json.dumps(draft, ensure_ascii=False)}\n</draft>\n"
         conversation = ""
         if history:
             lines = "\n".join(f"{role}: {text}" for role, text in history)
             conversation = f"<conversation>\n{lines}\n</conversation>\n"
         user_payload = {
             "role": "user",
-            "content": f"{conversation}<request>\n{request}\n</request>",
+            "content": f"{known}{conversation}<request>\n{request}\n</request>",
         }
 
         # Attempt 1

@@ -195,6 +195,7 @@ export const handlers = [
       booking_message_id?: string;
       dates?: Partial<HotelDates & FlightDates>;
       origin?: string;
+      destination?: string;
       default_origin?: string;
     };
     if (!body.conversation_id) return fail(422, "invalid_request", "conversation_id is required");
@@ -484,7 +485,13 @@ function row(
 // the card is not this conversation's (404), not open (409), or the dates break a rule (422). Closes the card
 function checkFollowUp(
   conversation: Conversation,
-  body: { discover_message_id?: string; booking_message_id?: string; dates?: Partial<HotelDates & FlightDates>; origin?: string },
+  body: {
+    discover_message_id?: string;
+    booking_message_id?: string;
+    dates?: Partial<HotelDates & FlightDates>;
+    origin?: string;
+    destination?: string;
+  },
 ): ScriptFollowUp | ReturnType<typeof fail> | null {
   const id = body.discover_message_id ?? body.booking_message_id;
   if (!id) return null;
@@ -511,7 +518,14 @@ function checkFollowUp(
   }
   if (meta.kind === "flight" && end && end < start) return fail(422, "invalid_request", "The return is before the departure");
   const draft = conversation.request_draft ?? {};
-  card.metadata = { ...meta, status: "done" };
+  const prefill = meta.prefill ?? {};
+  const chosenDates = meta.kind === "hotel" ? { check_in: start, check_out: end as string } : { depart: start, return: end ?? null };
+  const destination = body.destination ?? prefill.destination ?? null;
+  card.metadata = {
+    ...meta,
+    status: "done",
+    chosen: meta.kind === "hotel" ? { dates: chosenDates, destination } : { dates: chosenDates, origin: body.origin ?? prefill.origin ?? null, destination },
+  };
   conversation.request_draft = {
     ...draft,
     ...(draft.start_date ? {} : { start_date: start, ...(end ? { end_date: end } : {}) }),
@@ -538,9 +552,9 @@ function sse(conversationId: string, events: ChatEvent[], intent: Message["inten
       let metadata: Message["metadata"] = null;
       let isSaved = false;
       for (const event of events) {
-        if (event.type === "token") {
-          text += event.data.text;
-          if (mockDb.tokenGapMs > 0) await new Promise((resolve) => setTimeout(resolve, mockDb.tokenGapMs));
+        if (event.type === "token") text += event.data.text;
+        if ((event.type === "token" || event.type === "progress") && mockDb.tokenGapMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, mockDb.tokenGapMs));
         }
         if (isCancelled || signal.aborted) return;
         if (event.type === "metadata") {

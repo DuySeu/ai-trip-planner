@@ -3,7 +3,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import time
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime
 from typing import Any
@@ -22,6 +22,7 @@ from models.model_router import CallContext, ModelRouter
 from orchestration.events import ChatEvent
 from orchestration.flows.discover import (
     MAX_QUERIES,
+    DiscoverParams,
     discovery_queries,
     run,
     run_follow_up,
@@ -78,9 +79,7 @@ class Rig:
         self.search = search
         router = ModelRouter(
             llm=self.provider,
-            models={
-                p: [MODEL] for p in ("orchestrate", "trip_draft", "suggest_destinations", "repair")
-            },  # type: ignore[misc]
+            models={p: [MODEL] for p in ("orchestrate", "suggest_destinations", "repair")},  # type: ignore[misc]
             sink=FakeSink(),
             reset_hour_utc=0,
             now=lambda: NOW,
@@ -101,7 +100,6 @@ FULL_DRAFT = {
     "month": "December",
     "length_days": 5,
 }
-NOTHING = json.dumps({})
 
 
 @pytest.fixture
@@ -119,9 +117,14 @@ def ctx(turn: ChatTurn) -> CallContext:
     return CallContext(conversation_id=turn.conversation_id, message_id=turn.message.id)
 
 
-# Run the turn the router starts with discover
-def discover(rig: Rig, turn: ChatTurn) -> list[ChatEvent]:
-    return list(run(turn, rig.deps, ctx(turn)))
+# The events without the progress steps
+def no_progress(events: Iterable[ChatEvent]) -> list[ChatEvent]:
+    return [e for e in events if e.type != "progress"]
+
+
+# Run the turn the router starts with discover, with the params it read
+def discover(rig: Rig, turn: ChatTurn, params: DiscoverParams | None = None) -> list[ChatEvent]:
+    return no_progress(run(turn, rig.deps, ctx(turn), params or DiscoverParams()))
 
 
 # Open a card, then run the turn the card's suggest button starts
@@ -135,7 +138,7 @@ def suggest(
     card = add_message(db_conn, conversation.id, "assistant", "", "discover", CARD)
     turn = turn_for(db_conn, conversation, content, FollowUp(card.id, "discover"))
     turn = dataclasses.replace(turn, default_origin=default_origin)
-    return list(run_follow_up(turn, rig.deps, ctx(turn)))
+    return no_progress(run_follow_up(turn, rig.deps, ctx(turn)))
 
 
 def assistant_messages(db_conn, conversation) -> list[Any]:
@@ -143,23 +146,25 @@ def assistant_messages(db_conn, conversation) -> list[Any]:
 
 
 def test_discover_opens_a_card_at_the_first_missing_step(db_pool, db_conn, conversation):
-    rig = Rig(db_pool, [json.dumps({"travelers": 2})], FakeSearch())
-    events = discover(rig, turn_for(db_conn, conversation, "Hai người muốn đi biển"))
+    rig = Rig(db_pool, [], FakeSearch())
+    turn = turn_for(db_conn, conversation, "Hai người muốn đi biển")
+    events = discover(rig, turn, DiscoverParams(travelers=2))
 
     assert [e.type for e in events] == ["metadata"]
     card = recent_messages(db_conn, conversation.id, 1)[-1]
     assert (card.intent, card.content) == ("discover", "")
     assert card.metadata == {**CARD, "answers": {"travelers": 2}}
     assert events[0].data == {"message_id": str(card.id), "metadata": card.metadata}
-    assert rig.search.calls == [] and len(rig.provider.calls) == 1
+    assert rig.search.calls == [] and rig.provider.calls == []
     assert get_conversation(db_conn, conversation.id).request_draft == {"travelers": 2}
 
 
 def test_discover_with_a_full_draft_suggests_without_a_card(db_pool, db_conn, conversation):
     save_draft(db_conn, conversation.id, FULL_DRAFT)
-    script = [NOTHING, suggest_answer("Ideas.", card("Krabi", "TH", [1]))]
+    script = [suggest_answer("Ideas.", card("Krabi", "TH", [1]))]
     rig = Rig(db_pool, script, FakeSearch(default=HITS))
     events = discover(rig, turn_for(db_conn, conversation, "Gợi ý chỗ đi"))
+    assert len(rig.provider.calls) == 1
 
     assert [e.type for e in events][-1] == "metadata"
     assert events[-1].data["message_id"] is None
@@ -170,7 +175,7 @@ def test_discover_with_a_full_draft_suggests_without_a_card(db_pool, db_conn, co
 
 def test_discover_with_an_open_card_closes_it_and_suggests(db_pool, db_conn, conversation):
     card_row = add_message(db_conn, conversation.id, "assistant", "", "discover", CARD)
-    script = [NOTHING, suggest_answer("Ideas.", card("Krabi", "TH", [1]))]
+    script = [suggest_answer("Ideas.", card("Krabi", "TH", [1]))]
     rig = Rig(db_pool, script, FakeSearch(default=HITS))
     discover(rig, turn_for(db_conn, conversation, "gợi ý luôn đi"))
 
@@ -181,17 +186,27 @@ def test_discover_with_an_open_card_closes_it_and_suggests(db_pool, db_conn, con
 
 def test_discover_after_a_done_card_opens_a_new_card(db_pool, db_conn, conversation):
     add_message(db_conn, conversation.id, "assistant", "", "discover", {**CARD, "status": "done"})
-    rig = Rig(db_pool, [NOTHING], FakeSearch())
+    rig = Rig(db_pool, [], FakeSearch())
     events = discover(rig, turn_for(db_conn, conversation, "cho tôi ý tưởng khác"))
     assert [e.type for e in events] == ["metadata"]
     assert events[0].data["metadata"]["status"] == "open"
 
 
-def test_discover_survives_a_failing_extract(db_pool, db_conn, conversation):
-    rig = Rig(db_pool, ["not json", "still not json"], FakeSearch())
+def test_discover_with_empty_params_opens_the_card_from_the_old_draft(
+    db_pool, db_conn, conversation
+):
+    save_draft(db_conn, conversation.id, {"travelers": 3})
+    rig = Rig(db_pool, [], FakeSearch())
     events = discover(rig, turn_for(db_conn, conversation, "Somewhere warm"))
     assert [e.type for e in events] == ["metadata"]
-    assert events[0].data["metadata"]["status"] == "open"
+    assert events[0].data["metadata"]["answers"] == {"travelers": 3}
+
+
+def test_discover_drops_past_dates_from_params(db_pool, db_conn, conversation):
+    rig = Rig(db_pool, [], FakeSearch())
+    params = DiscoverParams(start_date=date(2026, 11, 1), end_date=date(2026, 11, 3), travelers=2)
+    discover(rig, turn_for(db_conn, conversation, "đi đâu đó"), params)
+    assert get_conversation(db_conn, conversation.id).request_draft == {"travelers": 2}
 
 
 def test_answer_questionnaire_saves_choice_answer_and_draft(db_conn, conversation):
@@ -309,7 +324,7 @@ def test_suggest_reopens_the_card_when_the_model_output_stays_invalid(
             None,
             follow_up=FollowUp(card_row.id, "discover"),
         )
-    events = list(stream_reply(turn, rig.deps))
+    events = no_progress(stream_reply(turn, rig.deps))
     assert [e.type for e in events] == ["error", "done"]
     assert get_message(db_conn, card_row.id).metadata == CARD
 
@@ -441,7 +456,7 @@ def test_closing_the_stream_after_the_first_token_saves_the_text_so_far(
     card_row = add_message(db_conn, conversation.id, "assistant", "", "discover", CARD)
     turn = turn_for(db_conn, conversation, "Ideas", FollowUp(card_row.id, "discover"))
     events = run_follow_up(turn, rig.deps, ctx(turn))
-    first = next(events)
+    first = next(e for e in events if e.type != "progress")
     events.close()
     last = recent_messages(db_conn, conversation.id, 1)[-1]
     assert (last.content, last.intent) == (first.data["text"], "discover")
@@ -499,11 +514,25 @@ def test_suggest_queries_keep_draft_origin_over_default(db_pool, db_conn, conver
 
 def test_discover_saves_an_origin_named_in_the_message(db_pool, db_conn, conversation):
     save_draft(db_conn, conversation.id, {**FULL_DRAFT, "origin": None})
-    extract = json.dumps({"origin": "Cần Thơ"})
     answer = suggest_answer("Ideas.", card("Krabi", "TH", [1]), draft={"origin": "Can Tho"})
-    rig = Rig(db_pool, [extract, answer], FakeSearch(default=HITS))
+    rig = Rig(db_pool, [answer], FakeSearch(default=HITS))
     turn = dataclasses.replace(
         turn_for(db_conn, conversation, "Ideas from Can Tho"), default_origin="Đà Nẵng"
     )
-    discover(rig, turn)
+    discover(rig, turn, DiscoverParams(origin="Cần Thơ"))
     assert get_conversation(db_conn, conversation.id).request_draft["origin"] == "Cần Thơ"
+
+
+def test_suggest_reports_search_with_its_queries_then_suggesting(db_pool, db_conn, conversation):
+    save_draft(db_conn, conversation.id, FULL_DRAFT)
+    rig = Rig(
+        db_pool, [suggest_answer("Ideas.", card("Krabi", "TH", [1]))], FakeSearch(default=HITS)
+    )
+    card_row = add_message(db_conn, conversation.id, "assistant", "", "discover", CARD)
+    turn = turn_for(db_conn, conversation, "Ideas please", FollowUp(card_row.id, "discover"))
+    events = list(run_follow_up(turn, rig.deps, ctx(turn)))
+
+    progress = [(e.data["step"], e.data["detail"]) for e in events if e.type == "progress"]
+    assert [step for step, _ in progress] == ["searching_web", "suggesting_destinations"]
+    assert progress[0][1] == " · ".join(rig.search.calls)
+    assert len(rig.search.calls) > 1
