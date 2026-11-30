@@ -24,7 +24,8 @@ def make_client(body: dict[str, Any] | None = None, status: int = 200):
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request)
         return httpx.Response(
-            status, text=json.dumps(body) if body is not None else FIXTURE.read_text()
+            status,
+            text=json.dumps(body) if body is not None else FIXTURE.read_text(encoding="utf-8"),
         )
 
     return httpx.Client(transport=httpx.MockTransport(handler)), requests
@@ -51,7 +52,7 @@ def test_vnd_rate_uses_cache_on_second_call():
 
 
 def test_vnd_rate_raises_research_failed_for_missing_currency():
-    body = json.loads(FIXTURE.read_text())
+    body = json.loads(FIXTURE.read_text(encoding="utf-8"))
     del body["rates"]["VND"]
     client, _ = make_client(body)
     with pytest.raises(ResearchFailed):
@@ -71,7 +72,7 @@ def test_vnd_rate_raises_research_failed_on_http_error():
 
 
 def test_vnd_rate_raises_research_failed_on_a_zero_rate():
-    body = json.loads(FIXTURE.read_text())
+    body = json.loads(FIXTURE.read_text(encoding="utf-8"))
     body["rates"]["VND"] = 0
     client, _ = make_client(body)
     with pytest.raises(ResearchFailed):

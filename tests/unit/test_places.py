@@ -22,14 +22,15 @@ def make_client(body: dict[str, Any] | None = None, status: int = 200):
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request)
         return httpx.Response(
-            status, json=body if body is not None else json.loads(FIXTURE.read_text())
+            status,
+            json=body if body is not None else json.loads(FIXTURE.read_text(encoding="utf-8")),
         )
 
     return httpx.Client(transport=httpx.MockTransport(handler)), requests
 
 
 def test_search_places_maps_results_and_drops_unknown_countries():
-    body = json.loads(FIXTURE.read_text())
+    body = json.loads(FIXTURE.read_text(encoding="utf-8"))
     body["results"][1]["country_code"] = "ZZ"
     client, requests = make_client(body)
 

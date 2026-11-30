@@ -71,6 +71,10 @@ async function openQuestionnaire(user: ReturnType<typeof renderApp>["user"]) {
   return screen.findByRole("region", { name: "A few questions about your trip" });
 }
 
+// Wait until the streamed reply is swapped for the saved message; a results card has no id while it
+// streams, so the card found before the swap leaves the document
+const replySaved = () => waitFor(() => expect(screen.queryByText(/steps? done$/)).not.toBeInTheDocument());
+
 // The saved questionnaire card of the newest conversation
 const savedCard = () => mockDb.messages.findLast((m) => m.metadata !== null && "kind" in m.metadata && m.metadata.kind === "questionnaire");
 
@@ -313,11 +317,13 @@ describe("ChatPanel", () => {
     const { user, unmount } = renderApp(`/chat/${SEED_CONVERSATION_ID}`);
     await screen.findByText(/three places that fit a cool/);
     await user.type(composer(), "How much is a 4-star hotel in Hai Phong?{Enter}");
+    await screen.findByRole("heading", { name: "Mercure Hai Phong" });
+    await replySaved();
 
     const card = within((await screen.findByRole("heading", { name: "Mercure Hai Phong" })).closest("article") as HTMLElement);
     expect(card.getByText("4-star")).toBeInTheDocument();
     expect(card.getByText(/1,450,000/)).toBeInTheDocument();
-    const link = card.getByRole("link", { name: "View on booking.com" });
+    const link = card.getByRole("link", { name: "Source: booking.com" });
     expect(link).toHaveAttribute("href", "https://www.booking.com/hotel/vn/mercure-hai-phong.html");
     expect(link).toHaveAttribute("target", "_blank");
     expect(screen.getByRole("region", { name: "Hotels from booking sites" })).toBeInTheDocument();
@@ -326,13 +332,15 @@ describe("ChatPanel", () => {
     unmount();
     renderApp(`/chat/${SEED_CONVERSATION_ID}`);
     expect(await screen.findByRole("heading", { name: "Mercure Hai Phong" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "View on agoda.com" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Source: agoda.com" })).toBeInTheDocument();
   });
 
   it("hotel_card_without_price_says_no_price", async () => {
     const { user } = renderApp(`/chat/${SEED_CONVERSATION_ID}`);
     await screen.findByText(/three places that fit a cool/);
     await user.type(composer(), "khách sạn ở Hải Phòng bao nhiêu tiền?{Enter}");
+    await screen.findByRole("heading", { name: "The Light Hotel" });
+    await replySaved();
     const card = within((await screen.findByRole("heading", { name: "The Light Hotel" })).closest("article") as HTMLElement);
     expect(card.getByText("No price shown")).toBeInTheDocument();
   });
@@ -487,13 +495,15 @@ describe("ChatPanel", () => {
     const cardId = mockDb.messages.at(-1)?.id;
     await user.click(screen.getByRole("button", { name: "Search" }));
 
-    expect(await screen.findByRole("region", { name: "Hotels from booking sites" })).toBeInTheDocument();
+    await screen.findByRole("region", { name: "Hotels from booking sites" });
+    await replySaved();
+    expect(screen.getByRole("region", { name: "Hotels from booking sites" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Mercure Hai Phong" })).toBeInTheDocument();
     expect(watch.bodies.at(-1)).toMatchObject({
       booking_message_id: cardId,
       dates: { check_in: checkIn, check_out: addDays(checkIn, 2) },
     });
-    expect(await screen.findByText("Dates sent")).toBeInTheDocument();
+    expect(await screen.findByText("Searched with these choices")).toBeInTheDocument();
     watch.stop();
   });
 
@@ -517,6 +527,8 @@ describe("ChatPanel", () => {
     const { user } = renderApp(`/chat/${SEED_CONVERSATION_ID}`);
     await screen.findByText(/three places that fit a cool/);
     await user.type(composer(), "Flight tickets from Hanoi to Da Nang{Enter}");
+    await screen.findByRole("region", { name: "Tickets from travel sites" });
+    await replySaved();
     const slider = within(await screen.findByRole("region", { name: "Tickets from travel sites" }));
     const flight = within(slider.getByRole("heading", { name: "Vietnam Airlines" }).closest("article") as HTMLElement);
     expect(flight.getByText("Hà Nội - Đà Nẵng")).toBeInTheDocument();
