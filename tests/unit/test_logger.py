@@ -1,18 +1,21 @@
 from __future__ import annotations
 
+import json
 import logging
 import re
+import sys
 from collections.abc import Iterator
 from uuid import UUID
 
 import pytest
 
-from core.logger import ColorFormatter, fmt, log_context, setup_logging
+from core.logger import ColorFormatter, JsonFormatter, fmt, log_context, setup_logging
 
 
 @pytest.fixture
 def root_logger(monkeypatch: pytest.MonkeyPatch) -> Iterator[logging.Logger]:
     monkeypatch.delenv("LOG_LEVEL", raising=False)
+    monkeypatch.delenv("ENVIRONMENT", raising=False)
     root = logging.getLogger()
     saved_handlers, saved_level = list(root.handlers), root.level
     yield root
@@ -21,6 +24,17 @@ def root_logger(monkeypatch: pytest.MonkeyPatch) -> Iterator[logging.Logger]:
 
 def lines(capsys: pytest.CaptureFixture[str]) -> list[str]:
     return capsys.readouterr().err.strip().splitlines()
+
+
+def make_record(msg: str, *, exc: bool = False) -> logging.LogRecord:
+    exc_info = None
+    if exc:
+        try:
+            raise ValueError("GET /forecast?latitude=10.78 boom")
+        except ValueError:
+            exc_info = sys.exc_info()
+    level = logging.ERROR if exc else logging.INFO
+    return logging.getLogger("t").makeRecord("t", level, __file__, 7, msg, None, exc_info, "plan")
 
 
 def test_line_shows_time_file_level_and_message(root_logger, capsys):
@@ -149,3 +163,59 @@ def test_coordinates_in_exception_text_are_redacted(root_logger, capsys):
     text = capsys.readouterr().err
     assert "latitude=*&longitude=*" in text
     assert "10.78" not in text
+
+
+def test_json_formatter_one_line_with_context():
+    rec = make_record("plan failed lat=21.0", exc=True)
+    with log_context(job_id=42):
+        line = JsonFormatter().format(rec)
+    data = json.loads(line)
+    assert "\n" not in line
+    assert data["level"] == "ERROR" and data["func"] and data["ctx"] == {"job_id": "42"}
+    assert "lat=*" in data["msg"] and data["exc"].startswith("Traceback")
+
+
+def test_setup_logging_picks_json(root_logger, monkeypatch):
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    setup_logging()
+    assert any(isinstance(h.formatter, JsonFormatter) for h in logging.getLogger().handlers)
+    monkeypatch.setenv("ENVIRONMENT", "dev")
+    setup_logging()
+    assert not any(isinstance(h.formatter, JsonFormatter) for h in logging.getLogger().handlers)
+
+
+def test_setup_logging_switching_format_keeps_one_handler(root_logger, monkeypatch):
+    setup_logging()
+    monkeypatch.setenv("ENVIRONMENT", "Production")
+    setup_logging()
+    ours = [
+        h for h in root_logger.handlers if isinstance(h.formatter, ColorFormatter | JsonFormatter)
+    ]
+    assert len(ours) == 1 and isinstance(ours[0].formatter, JsonFormatter)
+
+
+def test_text_format_is_unchanged_when_environment_unset(root_logger, capsys):
+    setup_logging()
+    assert not any(isinstance(h.formatter, JsonFormatter) for h in root_logger.handlers)
+    logging.getLogger("t").info("plain")
+    (line,) = lines(capsys)
+    assert re.fullmatch(r"\d\d:\d\d:\d\d \| tests/unit/test_logger\.py \| INFO \| plain", line)
+
+
+def test_json_has_exact_keys_utc_ms_ts_and_no_exc_or_ctx_when_absent():
+    data = json.loads(JsonFormatter().format(make_record("Lên kế hoạch cho Huế")))
+    assert list(data) == ["ts", "level", "logger", "file", "line", "func", "msg"]
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z", data["ts"])
+    assert data["file"] == "tests/unit/test_logger.py" and data["line"] == 7
+    assert data["func"] == "plan" and data["logger"] == "t"
+
+
+def test_json_keeps_non_ascii_text_as_is():
+    line = JsonFormatter().format(make_record("Lên kế hoạch cho Huế"))
+    assert "Lên kế hoạch cho Huế" in line
+    assert json.loads(line)["msg"] == "Lên kế hoạch cho Huế"
+
+
+def test_json_redacts_coordinates_in_exception_text():
+    data = json.loads(JsonFormatter().format(make_record("failed", exc=True)))
+    assert "latitude=*" in data["exc"] and "10.78" not in data["exc"]

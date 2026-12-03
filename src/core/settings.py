@@ -20,6 +20,11 @@ BOOL_VALUES = {
 }
 
 LLM_PROVIDERS = ("openrouter", "openai", "bedrock")
+# dev: colored text logs; production: one JSON object per line
+ENVIRONMENTS = ("dev", "production")
+# microservice: the frontend is its own service; monolithic: the API also serves the built frontend
+# on its port, with its own routes under /api. The plan worker is its own process in both
+ARCHITECTURES = ("microservice", "monolithic")
 # The key each provider needs; Bedrock may use boto3's default credential chain instead
 PROVIDER_KEYS = {"openrouter": "OPENROUTER_API_KEY", "openai": "OPENAI_API_KEY"}
 
@@ -90,6 +95,8 @@ class Settings:
     max_output_tokens: int = 4096
     # Embedding model ids of the provider, in fallback order; only an embedding guard needs them
     embedding_models: tuple[str, ...] = ()
+    environment: str = "dev"
+    architecture: str = "microservice"
 
 
 # Read only the DB_* variables (for migrations and tests, which need no API keys)
@@ -105,6 +112,14 @@ def load_settings(env: Mapping[str, str]) -> Settings:
     db_values, db_problems = _read_fields(DbSettings, env, prefix="DB_")
     values, problems = _read_fields(Settings, env, prefix="", skip={"db"})
     problems = db_problems + problems + _provider_problems(env)
+    problems += [
+        f"{name}={values[field]!r} is not one of {', '.join(allowed)}"
+        for name, field, allowed in (
+            ("ENVIRONMENT", "environment", ENVIRONMENTS),
+            ("ARCHITECTURE", "architecture", ARCHITECTURES),
+        )
+        if values.get(field, allowed[0]) not in allowed
+    ]
     problems += [
         f"{name}: one model id, not a list" for name in MODEL_VARS if "," in env.get(name, "")
     ]

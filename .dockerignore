@@ -5,6 +5,9 @@
 .pytest_cache
 .ruff_cache
 **/__pycache__
-frontend
+# Dev settings (VITE_API_MOCK=true) must not reach the monolithic bundle
+frontend/.env
+frontend/node_modules
+frontend/dist
 docs
 tests

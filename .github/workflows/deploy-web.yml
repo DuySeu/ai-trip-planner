@@ -1,4 +1,5 @@
-# Deploys the frontend (frontend/fly.toml) when its code changes on main
+# Deploys the frontend (frontend/fly.toml) when its code changes on main. Skipped when the repository
+# variable ARCHITECTURE is monolithic: the API serves the frontend then (deploy-api.yml)
 name: Deploy Web
 
 on:
@@ -15,6 +16,7 @@ concurrency:
 
 jobs:
   deploy:
+    if: vars.ARCHITECTURE != 'monolithic'
     runs-on: ubuntu-latest
     defaults:
       run:
