@@ -1,79 +1,173 @@
-# ai-trip-planner
+<p align="center">
+  <img src="frontend/public/favicon.svg" alt="ai-trip-planner" height="96">
+</p>
 
-## Chuẩn bị
+<h1 align="center">ai-trip-planner</h1>
 
-Cần Docker (có Compose), uv, Python 3.12 và Node 24 cho frontend. Các lệnh dev bên dưới giả định virtual environment Python đã được kích hoạt.
+<p align="center">
+  Từ một form hoặc một đoạn chat đến lịch trình từng ngày, có nguồn và xuất được Excel.
+</p>
 
-Tạo file cấu hình ở root rồi điền các giá trị:
+<p align="center">
+  <a href="https://github.com/DuySeu/ai-trip-planner/actions/workflows/test.yml"><img src="https://github.com/DuySeu/ai-trip-planner/actions/workflows/test.yml/badge.svg" alt="Test"></a>
+  <img src="https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white" alt="Python 3.12">
+  <img src="https://img.shields.io/badge/node-24-339933?logo=node.js&logoColor=white" alt="Node 24">
+  <img src="https://img.shields.io/badge/postgres-17-4169E1?logo=postgresql&logoColor=white" alt="Postgres 17">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
+</p>
 
-```bash
-cp .env.example .env
+ai-trip-planner là ứng dụng web lên kế hoạch du lịch bằng AI. Người dùng điền form hoặc chat (hỏi gợi ý điểm đến, tìm khách sạn và vé). Backend tra cứu web, thời tiết, tỷ giá rồi viết lịch trình từng ngày trong giới hạn ngân sách. Người dùng chat tiếp để sửa lịch trình, rồi xuất ra file `.xlsx` theo template có sẵn. Ứng dụng chạy được hoàn toàn bằng model miễn phí trên OpenRouter, có giới hạn quota và rate limit cho môi trường public.
+
+## Tính năng
+
+- **Lên kế hoạch từ form hoặc chat**: chat có bộ câu hỏi 6 bước, gợi ý tối đa 3 điểm đến, rồi điền sẵn form tạo trip.
+- **Lịch trình có nguồn**: mỗi giá ghi rõ lấy từ nguồn (có link) hay là ước tính; link, thời tiết và tỷ giá do code đặt, không do model bịa.
+- **Thời tiết và tiền tệ**: dự báo khi chuyến đi trong 16 ngày, còn lại dùng thời tiết cùng kỳ năm trước. Chuyến nước ngoài hiện cả VND và tiền địa phương.
+- **Chat để sửa plan**: hỏi về lịch trình, tra thông tin mới, đổi một phần; đổi ngày, số người hoặc nơi đi thì lập lại plan.
+- **Tìm khách sạn và vé** (máy bay, tàu, xe) ngay trong chat.
+- **Xuất Excel** giữ nguyên sheet, công thức và validation của `data/trip-template.xlsx`.
+- **Chịu lỗi model**: model bị rate limit, chậm hoặc trả sai định dạng thì chuyển sang model kế tiếp; mọi output có cấu trúc được kiểm tra schema và sửa một lần.
+- **Giới hạn chi phí**: tối đa 6 lần gọi LLM mỗi plan, trần gọi LLM và Tavily mỗi ngày, rate limit theo IP và theo tên.
+- **Song ngữ**: giao diện tiếng Anh và tiếng Việt; AI trả lời theo ngôn ngữ người dùng viết.
+
+## Kiến trúc
+
+```mermaid
+flowchart LR
+    Browser["Trình duyệt<br/>React + Vite"] -->|HTTP| API["API<br/>FastAPI"]
+    API --> DB[("Postgres 17<br/>trips, jobs, cache")]
+    Worker["Worker<br/>tạo plan"] -->|"lease job<br/>FOR UPDATE SKIP LOCKED"| DB
+    API --> LLM["LLM<br/>OpenRouter / OpenAI / Bedrock"]
+    Worker --> LLM
+    API --> Ext["Tavily, Open-Meteo,<br/>tỷ giá"]
+    Worker --> Ext
 ```
 
-- Bắt buộc: `DB_*`, `TAVILY_API_KEY`, `GUARD_MODEL`, `ORCHESTRATOR_MODEL`, `CHAT_MODEL`, `DAILY_LLM_CEILING_NEW_TRIPS`, `DAILY_LLM_CEILING_CHAT`, `DAILY_TAVILY_CEILING`, và key của provider đang chọn. Các biến còn lại có mặc định trong `src/core/settings.py`.
-- `LLM_PROVIDER` chọn provider cho cả app: `openrouter` (mặc định, cần `OPENROUTER_API_KEY`), `openai` (cần `OPENAI_API_KEY`) hoặc `bedrock` (chỉ model Claude; dùng `AWS_*` hoặc chuỗi credential mặc định của AWS). Các biến `*_MODEL` phải là model id của provider đó; với OpenRouter, id lấy trong `src/core/constants.py`. Đổi provider chỉ cần sửa `.env` rồi chạy lại API và worker.
-- `DAILY_LLM_CEILING_CHAT` phải lớn hơn `DAILY_LLM_CEILING_NEW_TRIPS`, nếu không API và worker sẽ dừng ngay khi khởi động. Cả hai cùng so với tổng số lần gọi LLM trong ngày; phần chênh lệch là quota dành riêng cho chat.
-- Để `DB_HOST=localhost`. Khi chạy trong Docker, compose tự đổi thành `db`, nên một file `.env` dùng được cho cả dev và production.
+- Pipeline cố định trong code, không phải agent loop. Mỗi tin nhắn chat luôn chỉ có 2 lần gọi LLM (guardrail và orchestrator), cộng tối đa 1 lần để viết câu trả lời.
+- Tạo plan chạy trong worker riêng, lấy job từ bảng `jobs` của Postgres; không cần Redis hay message queue.
+- Hai cách chạy, chọn bằng `ARCHITECTURE`:
+  - `microservice` (mặc định): frontend (nginx, port 8080) và API (port 8000) là hai service.
+  - `monolithic`: API phục vụ luôn frontend trên port 8000, API nằm dưới `/api`.
+  - Worker luôn là service riêng. Cách chuyển giữa hai chế độ: [GUIDELINE.md](GUIDELINE.md#chuyển-architecture).
 
-## Production
+| Thành phần | Công nghệ |
+| --- | --- |
+| Frontend | React 19, TypeScript, Vite, Tailwind, TanStack Query |
+| Backend | Python 3.12, FastAPI, psycopg 3 (không ORM) |
+| Database | Postgres 17, migration SQL đánh số trong `sql/migrations` |
+| AI | OpenRouter (model miễn phí), OpenAI hoặc AWS Bedrock |
+| Dữ liệu ngoài | Tavily (web search), Open-Meteo (thời tiết, địa điểm), API tỷ giá miễn phí |
+| Deploy | Docker, Fly.io, GitHub Actions |
 
-Chạy cả 4 service (Postgres, API, worker, frontend) bằng Docker:
+## Yêu cầu
+
+- Docker có Compose
+- API key: một provider LLM (`OPENROUTER_API_KEY`, `OPENAI_API_KEY` hoặc AWS credential cho Bedrock) và `TAVILY_API_KEY`
+- Chỉ cần khi chạy ngoài Docker: Python 3.12, [uv](https://docs.astral.sh/uv/), Node 24
+
+## Bắt đầu nhanh
 
 ```bash
+git clone https://github.com/DuySeu/ai-trip-planner.git
+cd ai-trip-planner
+cp .env.example .env    # điền DB_*, API key, *_MODEL và DAILY_*_CEILING
 docker compose up -d --build
-docker compose logs -f api worker
 ```
 
-- Frontend: http://localhost:8080
-- API: http://localhost:8000, Swagger ở http://localhost:8000/docs
-- `api` và `worker` tự áp migration khi khởi động.
-- Sửa `.env` thì chỉ cần `docker compose up -d api worker`; sửa code thì thêm `--build`.
-- Chạy nhiều worker song song: `docker compose up -d --scale worker=3`.
+| | URL |
+| --- | --- |
+| Frontend | <http://localhost:8080> |
+| API | <http://localhost:8000> |
+| Swagger | <http://localhost:8000/docs> |
+| Health check | <http://localhost:8000/health>, <http://localhost:8000/ready> |
 
-URL của API được gắn vào bundle frontend lúc build. Khi deploy lên domain thật, sửa build arg `VITE_API_BASE_URL` của service `frontend` và `CORS_ORIGINS` của service `api` trong `docker-compose.yml`, rồi build lại.
+API và worker tự áp migration khi khởi động. Muốn chạy API và frontend chung một port: `docker compose up -d --build db worker app`, rồi mở <http://localhost:8000>.
 
-## Dev
+## Cấu hình
 
-Chỉ Postgres chạy trong Docker; API, worker và frontend chạy ở terminal để có hot reload. Mọi lệnh Python chạy trong venv đang kích hoạt.
+Mọi biến nằm trong [.env.example](.env.example); biến không bắt buộc có mặc định trong `src/core/settings.py`. Thiếu biến bắt buộc hoặc giá trị sai thì API và worker dừng ngay khi khởi động và liệt kê mọi lỗi.
+
+| Biến | Ý nghĩa |
+| --- | --- |
+| `DB_*` | Kết nối Postgres |
+| `LLM_PROVIDER` | `openrouter` (mặc định), `openai` hoặc `bedrock` |
+| `GUARD_MODEL`, `ORCHESTRATOR_MODEL`, `CHAT_MODEL` | Model id của provider đang chọn, mỗi biến một id |
+| `TAVILY_API_KEY` | Web search |
+| `DAILY_LLM_CEILING_NEW_TRIPS`, `DAILY_LLM_CEILING_CHAT`, `DAILY_TAVILY_CEILING` | Trần số lần gọi mỗi ngày; trần chat phải lớn hơn trần trip mới |
+| `ENVIRONMENT` | `dev`: log chữ có màu; `production`: mỗi log một dòng JSON |
+| `ARCHITECTURE` | `microservice` hoặc `monolithic` |
+| `CORS_ORIGINS` | Origin của frontend khi chạy `microservice` |
+| `IP_*`, `USER_*` | Rate limit theo IP và theo tên |
+
+## Deploy
+
+Production chạy trên Fly.io, deploy bằng GitHub Actions khi push vào `main`:
+
+| App | Cấu hình | Workflow |
+| --- | --- | --- |
+| `ai-trip-api` (API và worker, hai process group) | [fly.toml](fly.toml) | `deploy-api.yml` |
+| `ai-trip-web` (frontend, nginx) | [frontend/fly.toml](frontend/fly.toml) | `deploy-web.yml` |
+
+Migration chạy một lần mỗi lần deploy (`release_command`). Trên Fly, đặt `ENVIRONMENT=production` để log ra JSON. Các bước chi tiết, gồm chuyển sang `monolithic`, xem [GUIDELINE.md](GUIDELINE.md).
+
+## Phát triển
+
+Chạy Postgres bằng Docker; API, worker và frontend chạy ở terminal để có hot reload:
 
 ```bash
 uv sync --active --inexact
 docker compose up -d db
 PYTHONPATH=src python scripts/migrate.py
+
+PYTHONPATH=src uvicorn api.main:app_factory --factory --reload                    # API
+PYTHONPATH=src watchfiles --filter python "python -m service.worker.worker" src   # worker
+cd frontend && npm install && npm run dev                                         # frontend
 ```
 
-Mỗi lệnh sau một terminal:
+Test và lint (CI chạy cùng các lệnh này trên mỗi pull request vào `main`):
 
 ```bash
-# API, reload khi sửa code
-PYTHONPATH=src uvicorn api.main:app_factory --factory --reload
-
-# Worker, khởi động lại khi sửa file .py trong src
-PYTHONPATH=src watchfiles --filter python "python -m service.worker.worker" src
-
-# Frontend
-cd frontend && npm install && npm run dev
+pytest                       # unit + integration, dùng database <DB_NAME>_test
+ruff check <paths> && mypy <paths>
+cd frontend && npm run lint && npm test && npm run build
 ```
 
-- Frontend đọc `frontend/.env` (mẫu ở `frontend/.env.example`). `VITE_API_MOCK=true` trả dữ liệu giả ngay trong trình duyệt; đặt `false` để gọi backend thật ở `VITE_API_BASE_URL`.
-- Không cần đặt `CORS_ORIGINS` khi dev, giá trị mặc định đã cho phép frontend dev server.
-- Khi worker khởi động lại giữa chừng, job đang chạy sẽ được chạy lại sau khi lease hết hạn, và các lượt gọi LLM của job đó bị mất.
-- `uv sync` cần `--active` để cài vào venv đang kích hoạt; thiếu nó uv sẽ tạo `./.venv` riêng trong repo. `--inexact` giữ lại các package khác đã có trong venv.
+Test dùng model và search giả, không gọi dịch vụ ngoài. Hướng dẫn dev đầy đủ và các lỗi thường gặp: [GUIDELINE.md](GUIDELINE.md).
 
-Test và lint:
+## Cấu trúc thư mục
 
-```bash
-pytest
-cd frontend && npm test && npm run lint && npm run build
+```text
+src/
+  api/            FastAPI: routes, schema, middleware, rate limit
+  orchestration/  guardrail, orchestrator và mỗi luồng chat một module
+  planning/       viết và sửa lịch trình
+  research/       web search, thời tiết, tỷ giá
+  domain/         model và quy tắc nghiệp vụ thuần
+  db/             repository (psycopg 3) và connection pool
+  service/worker/ worker tạo plan và dọn dẹp hằng ngày
+  core/           settings, logging, hằng số
+sql/              migrations/ (đánh số) và queries/ (named query)
+frontend/         React + Vite
+tests/            unit/ và integration/
+docs/             tài liệu API, intent chat, schema database
 ```
 
-## Sự cố thường gặp
+## Tài liệu
 
-`password authentication failed` hoặc `Role "..." does not exist` khi migrate: Postgres chỉ đọc `DB_USER`, `DB_PASSWORD`, `DB_NAME` lần đầu tạo volume. Nếu đổi các giá trị này sau đó, hoặc đặt `DB_*` về giá trị cũ, hoặc xóa volume để tạo lại (mất toàn bộ dữ liệu trong database):
+- [GUIDELINE.md](GUIDELINE.md): cài đặt, chạy dev và production, chuyển architecture, sự cố thường gặp
+- [docs/api.md](docs/api.md): endpoint, body, response và mã lỗi
+- [docs/chat-intents.md](docs/chat-intents.md): intent chat, guardrail và orchestrator
+- [docs/intent-flow.html](docs/intent-flow.html): sơ đồ luồng chat theo service
+- [docs/database-schema.drawio](docs/database-schema.drawio): schema database
+- [REQUIREMENTS.md](REQUIREMENTS.md): yêu cầu chức năng và phi chức năng
 
-```bash
-docker compose down -v
-docker compose up -d --build
-```
+## Đóng góp
 
-Tài liệu các endpoint ở `docs/api.md`.
+1. Tạo branch từ `main` và mở pull request vào `main`; CI (`test.yml`) phải pass.
+2. Đổi schema bằng file migration mới trong `sql/migrations/`, không sửa file đã áp dụng.
+3. Đổi hành vi (route, intent, luồng chat, schema) thì cập nhật tài liệu tương ứng trong `docs/` trong cùng thay đổi.
+4. Không commit `.env` hay API key.
+
+## License
+
+[MIT](LICENSE) © 2026 DuySeu

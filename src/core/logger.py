@@ -1,4 +1,5 @@
-"""Central logging setup: one colored text line per record, with per-request, per-job fields.
+"""Central logging setup: one line per record (colored text, or JSON when ENVIRONMENT=production), with
+per-request, per-job fields.
 
 Usage in code:
     from core.logger import setup_logging
@@ -11,6 +12,12 @@ Usage in code:
 Terminal output (one colored line per record):
     17:23:31 | src/orchestration/orchestrator.py | INFO | reading input | request_id=f02c3056
     <time> | <file path from the working directory> | <LEVEL> | <message> | <log_context fields>
+
+With ENVIRONMENT=production (read by ai-ops), one JSON object per line; "exc" only with an
+exception, "ctx" only inside log_context:
+    {"ts": "2026-11-30T10:23:31.042Z", "level": "ERROR", "logger": "service.worker.worker",
+     "file": "src/service/worker/worker.py", "line": 88, "func": "run_job", "msg": "plan failed",
+     "exc": "Traceback (most recent call last):\\n...", "ctx": {"job_id": "42"}}
 """
 
 from __future__ import annotations
@@ -22,6 +29,7 @@ import re
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
+from datetime import UTC, datetime
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
@@ -63,12 +71,7 @@ class ColorFormatter(logging.Formatter):
     # Render the record, colored when use_color is set; coordinates in query strings, in the line
     # and in any exception text below it, become "*"
     def format(self, record: logging.LogRecord) -> str:
-        try:
-            relpath = os.path.relpath(record.pathname, self.root)
-        except ValueError:  # e.g. different drive on Windows
-            relpath = record.pathname
-        # A library file (uvicorn in the venv) is named by its logger, not by a "../" path
-        record.relpath = record.name if relpath.startswith("..") else Path(relpath).as_posix()
+        record.relpath = _relpath(record, self.root)
         line = _COORDINATE.sub(r"\1=*", super().format(record))
         if not self.use_color:
             return line
@@ -84,19 +87,51 @@ class ColorFormatter(logging.Formatter):
         return line + " | " + " ".join(f"{k}={v}" for k, v in fields.items())
 
 
-# Send every record to stderr through one ColorFormatter handler; level from LOG_LEVEL (default
-# INFO, unknown names fall back to INFO). Safe to call again: it replaces its own handler only.
+# Renders a record as one JSON line (keys ts, level, logger, file, line, func, msg, exc, ctx) with
+# the same file paths and coordinate redaction as ColorFormatter
+class JsonFormatter(logging.Formatter):
+    def __init__(self, root: str | None = None) -> None:
+        super().__init__()
+        self.root = root or os.getcwd()
+
+    # One line: json.dumps escapes the newlines of a traceback; "exc" and "ctx" only when present
+    def format(self, record: logging.LogRecord) -> str:
+        ts = datetime.fromtimestamp(record.created, UTC).isoformat(timespec="milliseconds")
+        data: dict[str, object] = {
+            "ts": ts.replace("+00:00", "Z"),
+            "level": record.levelname,
+            "logger": record.name,
+            "file": _relpath(record, self.root),
+            "line": record.lineno,
+            "func": record.funcName,
+            "msg": _COORDINATE.sub(r"\1=*", record.getMessage()),
+        }
+        if record.exc_info:
+            data["exc"] = _COORDINATE.sub(r"\1=*", self.formatException(record.exc_info))
+        if fields := _context.get():
+            data["ctx"] = dict(fields)
+        return json.dumps(data, ensure_ascii=False, default=str)
+
+
+# Send every record to stderr through one handler, JsonFormatter when ENVIRONMENT=production,
+# else ColorFormatter (dev); level from LOG_LEVEL (default INFO, unknown names fall back to INFO). Safe to call
+# again: it replaces its own handler only, whichever formatter it had.
 def setup_logging(fmt: str = LOG_FORMAT, datefmt: str = DATE_FORMAT) -> None:
     level_name = config.ENV.get("LOG_LEVEL", "INFO").upper()
     level = getattr(logging, level_name, logging.INFO)
 
     root = logging.getLogger()
-    for old in [h for h in root.handlers if isinstance(h.formatter, ColorFormatter)]:
+    for old in [
+        h for h in root.handlers if isinstance(h.formatter, ColorFormatter | JsonFormatter)
+    ]:
         root.removeHandler(old)
 
     handler = logging.StreamHandler()
-    use_color = handler.stream.isatty() and config.ENV.get("NO_COLOR") is None
-    handler.setFormatter(ColorFormatter(fmt, datefmt, use_color=use_color, root=os.getcwd()))
+    if config.ENV.get("ENVIRONMENT", "dev").strip().lower() == "production":
+        handler.setFormatter(JsonFormatter(root=os.getcwd()))
+    else:
+        use_color = handler.stream.isatty() and config.ENV.get("NO_COLOR") is None
+        handler.setFormatter(ColorFormatter(fmt, datefmt, use_color=use_color, root=os.getcwd()))
     root.addHandler(handler)
     root.setLevel(level)
 
@@ -130,3 +165,13 @@ def fmt(obj: Any, *, pretty: bool = False) -> str:
     if callable(to_string):
         return "\n" + str(to_string())
     return str(obj)
+
+
+# The record's source file relative to `root`; a library file (uvicorn in the venv) is named by its
+# logger, not by a "../" path
+def _relpath(record: logging.LogRecord, root: str) -> str:
+    try:
+        relpath = os.path.relpath(record.pathname, root)
+    except ValueError:  # e.g. different drive on Windows
+        relpath = record.pathname
+    return record.name if relpath.startswith("..") else Path(relpath).as_posix()

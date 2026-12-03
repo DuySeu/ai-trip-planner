@@ -11,6 +11,7 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.testclient import TestClient
 from psycopg_pool import ConnectionPool
 
+from api import main
 from api.deps import AppDeps, build_limiters, require_quota
 from api.main import create_app
 from api.middleware import MAX_BODY_BYTES
@@ -265,3 +266,29 @@ def test_tavily_ceiling_blocks_trips_but_not_chat(db_pool, db_conn):
     client = TestClient(app)
     assert client.post("/trip").status_code == 429
     assert client.post("/gated-chat").status_code == 200
+
+
+# Monolithic: the API under /api, the frontend bundle and its pages on the same app
+def test_monolithic_serves_the_frontend_and_moves_the_api_under_api(
+    dead_pool, tmp_path, monkeypatch
+):
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "index.html").write_text("<html>app</html>", encoding="utf-8")
+    (tmp_path / "assets" / "app.js").write_text("console.log(1)", encoding="utf-8")
+    (tmp_path.parent / "secret.txt").write_text("secret", encoding="utf-8")
+    monkeypatch.setattr(main, "FRONTEND_DIST", tmp_path)
+    client = TestClient(make_app(dead_pool, load_settings({**ENV, "ARCHITECTURE": "monolithic"})))
+
+    assert client.get("/assets/app.js").text == "console.log(1)"
+    for page in ("/", "/trips/abc", "/chat", "/..%2Fsecret.txt"):
+        assert client.get(page).text == "<html>app</html>", page
+    assert client.get("/health").json()["data"] == {"status": "ok"}
+    assert client.get("/api/models").status_code == 200
+    unknown = client.get("/api/nope")
+    assert unknown.status_code == 404 and unknown.json()["error"]["code"] == "not_found"
+
+
+def test_monolithic_without_a_built_frontend_fails_at_startup(dead_pool, tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "FRONTEND_DIST", tmp_path)
+    with pytest.raises(RuntimeError, match="index.html"):
+        make_app(dead_pool, load_settings({**ENV, "ARCHITECTURE": "monolithic"}))

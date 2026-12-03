@@ -1,4 +1,6 @@
-# Deploys the backend (API + worker, fly.toml at the repo root) when its code changes on main
+# Deploys the backend (API + worker, fly.toml at the repo root) when its code changes on main.
+# The repository variable ARCHITECTURE picks the image: monolithic builds the target that also holds
+# the frontend, anything else (or unset) the API alone. frontend/** is watched for monolithic
 name: Deploy API
 
 on:
@@ -9,6 +11,7 @@ on:
       - "sql/**"
       - "scripts/**"
       - "data/**"
+      - "frontend/**"
       - "Dockerfile"
       - ".dockerignore"
       - "pyproject.toml"
@@ -28,6 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: superfly/flyctl-actions/setup-flyctl@master
-      - run: flyctl deploy --remote-only
+      - run: flyctl deploy --remote-only --build-target "$TARGET"
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN_API }}
+          TARGET: ${{ vars.ARCHITECTURE == 'monolithic' && 'monolithic' || 'api' }}

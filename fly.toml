@@ -1,40 +1,44 @@
-# Backend on Fly.io: the API and the plan worker share one image as two process groups
+# Backend on Fly.io: the API and the plan worker share one image as two process groups.
+# The architecture comes from the GitHub variable ARCHITECTURE, never from this file: deploy-api.yml
+# picks the Dockerfile target (monolithic: the image sets ARCHITECTURE=monolithic and the API serves
+# the frontend; otherwise the API alone). Do not set ARCHITECTURE in [env], it would override the image
 app = "ai-trip-api"
 primary_region = "sin"
 
 [build]
-  dockerfile = "Dockerfile"
+dockerfile = "Dockerfile"
 
 # Runs once per deploy, before new machines start; migrate.py is locked and idempotent
 [deploy]
-  release_command = "python scripts/migrate.py"
+release_command = "python scripts/migrate.py"
 
 [env]
-  DB_PORT = "5432"
-  DB_SSLMODE = "disable"
-  TRUST_PROXY_HEADERS = "true"
+DB_PORT = "5432"
+DB_SSLMODE = "disable"
+TRUST_PROXY_HEADERS = "true"
+ENVIRONMENT = "production"
 
 [processes]
-  app = "uvicorn api.main:app_factory --factory --host 0.0.0.0 --port 8000"
-  worker = "python -m service.worker.worker"
+app = "uvicorn api.main:app_factory --factory --host 0.0.0.0 --port 8000"
+worker = "python -m service.worker.worker"
 
-# Only the API takes HTTP traffic; the worker must stay running to lease jobs
+# Only the API (and the frontend it serves) takes HTTP traffic; the worker must stay running to lease jobs
 [http_service]
-  internal_port = 8000
-  force_https = true
-  auto_stop_machines = "stop"
-  auto_start_machines = true
-  min_machines_running = 1
-  processes = ["app"]
+internal_port = 8000
+force_https = true
+auto_stop_machines = "stop"
+auto_start_machines = true
+min_machines_running = 1
+processes = ["app"]
 
-  [[http_service.checks]]
-    method = "GET"
-    path = "/health"
-    interval = "15s"
-    timeout = "5s"
-    grace_period = "10s"
+[[http_service.checks]]
+method = "GET"
+path = "/health"
+interval = "15s"
+timeout = "5s"
+grace_period = "10s"
 
 [[vm]]
-  size = "shared-cpu-1x"
-  memory = "512mb"
-  processes = ["app", "worker"]
+size = "shared-cpu-1x"
+memory = "512mb"
+processes = ["app", "worker"]

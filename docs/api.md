@@ -1,6 +1,6 @@
 # API backend
 
-Danh sách các endpoint của FastAPI app trong `src/api`, lấy từ `src/api/routes/*.py` và `src/api/schemas/*.py`. Khi chạy local, base URL là `http://localhost:8000`; Swagger tự sinh ở `/docs`.
+Danh sách các endpoint của FastAPI app trong `src/api`, lấy từ `src/api/routes/*.py` và `src/api/schemas/*.py`. Khi chạy local, base URL là `http://localhost:8000`; Swagger tự sinh ở `/docs`. Với `ARCHITECTURE=monolithic`, API phục vụ luôn frontend trên cùng port 8000 (base URL `http://localhost:8000/api`) nên mọi endpoint dưới đây (trừ `/health`, `/ready`) có thêm tiền tố `/api` (ví dụ `GET /api/trips/{trip_id}`); `GET` vào đường dẫn khác trả file của frontend hoặc `index.html`, còn đường dẫn `/api/...` không tồn tại trả 404 `not_found` (`src/api/main.py`).
 
 ## Quy ước chung
 

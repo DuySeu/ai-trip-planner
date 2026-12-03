@@ -134,3 +134,16 @@ def test_old_model_list_variables_are_not_enough():
 def test_model_variable_with_a_comma_is_rejected():
     with pytest.raises(ValueError, match="CHAT_MODEL"):
         load_settings({**MIN_ENV, "CHAT_MODEL": "a/b:free, c/d:free"})
+
+
+def test_environment_and_architecture_default_to_dev_and_microservice():
+    s = load_settings(MIN_ENV)
+    assert (s.environment, s.architecture) == ("dev", "microservice")
+    s = load_settings({**MIN_ENV, "ENVIRONMENT": "production", "ARCHITECTURE": "monolithic"})
+    assert (s.environment, s.architecture) == ("production", "monolithic")
+
+
+@pytest.mark.parametrize("name", ["ENVIRONMENT", "ARCHITECTURE"])
+def test_load_settings_rejects_unknown_environment_or_architecture(name):
+    with pytest.raises(ValueError, match=name):
+        load_settings({**MIN_ENV, name: "staging"})
