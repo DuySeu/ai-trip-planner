@@ -109,7 +109,7 @@ def create_app(settings: Settings, deps: AppDeps | None = None) -> FastAPI:
             app_deps.http.close()
             app_deps.pool.close()
 
-    app = FastAPI(title="ai-trip-planner API", lifespan=lifespan)
+    app = FastAPI(title="Roamly API", lifespan=lifespan)
     app.state.deps = app_deps
 
     # Last added runs first: CORS wraps the request id, which wraps the body cap

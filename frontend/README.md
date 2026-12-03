@@ -1,6 +1,6 @@
 # Frontend
 
-Giao diện web của AI trip planner: React 19, TypeScript, Vite, Tailwind CSS v4, TanStack Query và React Router. Cách chạy cả hệ thống nằm ở `README.md` ở thư mục gốc; quy định giao diện nằm ở `CLAUDE.md` và `ui-component-principles.md` trong thư mục này.
+Giao diện web của Roamly: React 19, TypeScript, Vite, Tailwind CSS v4, TanStack Query và React Router. Cách chạy cả hệ thống nằm ở `README.md` ở thư mục gốc; quy định giao diện nằm ở `CLAUDE.md` và `ui-component-principles.md` trong thư mục này.
 
 ## Chạy
 

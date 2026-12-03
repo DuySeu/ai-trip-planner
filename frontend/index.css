@@ -21,6 +21,7 @@
   --destructive-foreground: #FFFFFF;
   --warning: #FCEFD2;
   --warning-foreground: #6E4300;
+  --brand: #F4B740;
   --border: #D2DEDD;
   --input: #748C8C;
   --ring: #0F6E69;
@@ -68,6 +69,7 @@
   --destructive-foreground: #2A0905;
   --warning: #3A2A0C;
   --warning-foreground: #F6CF7A;
+  --brand: #F4B740;
   --border: #2A3D3F;
   --input: #577173;
   --ring: #3CC2B4;
@@ -99,6 +101,7 @@
   --color-destructive-foreground: var(--destructive-foreground);
   --color-warning: var(--warning);
   --color-warning-foreground: var(--warning-foreground);
+  --color-brand: var(--brand);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);

@@ -1,8 +1,6 @@
-<p align="center">
-  <img src="frontend/public/favicon.svg" alt="ai-trip-planner" height="96">
-</p>
-
-<h1 align="center">ai-trip-planner</h1>
+<h1 align="center">
+  <img src="frontend/public/roamly-branding.svg" alt="Roamly" width="480">
+</h1>
 
 <p align="center">
   Từ một form hoặc một đoạn chat đến lịch trình từng ngày, có nguồn và xuất được Excel.
@@ -16,7 +14,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
 </p>
 
-ai-trip-planner là ứng dụng web lên kế hoạch du lịch bằng AI. Người dùng điền form hoặc chat (hỏi gợi ý điểm đến, tìm khách sạn và vé). Backend tra cứu web, thời tiết, tỷ giá rồi viết lịch trình từng ngày trong giới hạn ngân sách. Người dùng chat tiếp để sửa lịch trình, rồi xuất ra file `.xlsx` theo template có sẵn. Ứng dụng chạy được hoàn toàn bằng model miễn phí trên OpenRouter, có giới hạn quota và rate limit cho môi trường public.
+Roamly là ứng dụng web lên kế hoạch du lịch bằng AI. Người dùng điền form hoặc chat (hỏi gợi ý điểm đến, tìm khách sạn và vé). Backend tra cứu web, thời tiết, tỷ giá rồi viết lịch trình từng ngày trong giới hạn ngân sách. Người dùng chat tiếp để sửa lịch trình, rồi xuất ra file `.xlsx` theo template có sẵn. Ứng dụng chạy được hoàn toàn bằng model miễn phí trên OpenRouter, có giới hạn quota và rate limit cho môi trường public.
 
 ## Tính năng
 

@@ -10,6 +10,7 @@ import { clearSession, useSession } from "../session/session.ts";
 import { BUTTON, FIELD, FIELD_ERROR, INPUT, LABEL, SKELETON } from "../styles/recipes.ts";
 import { ConversationRow } from "./ConversationRow.tsx";
 import { SettingsMenu } from "./SettingsMenu.tsx";
+import { BrandMark } from "./BrandMark.tsx";
 
 const MAX_TITLE = 80;
 const ACTIVE = "bg-accent text-accent-foreground";
@@ -65,7 +66,7 @@ export function Sidebar({ onClose }: Props) {
     <div className="flex h-full flex-col gap-4 p-3">
       <div className="flex items-center justify-between gap-2 px-2 pt-1">
         <Link to="/" className="inline-flex items-center gap-2 font-bold tracking-tight no-underline" onClick={onClose}>
-          <MapIcon size={20} strokeWidth={1.75} aria-hidden="true" className="text-primary" />
+          <BrandMark />
           {t("app.name")}
         </Link>
         <button type="button" className={`${BUTTON.icon} lg:hidden`} aria-label={t("common.close")} onClick={onClose}>
