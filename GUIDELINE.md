@@ -1,4 +1,4 @@
-# ai-trip-planner
+# Roamly
 
 ## Chuẩn bị
 

@@ -1,8 +1,9 @@
-import { Map as MapIcon, Menu } from "lucide-react";
+import { Menu } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { Link, useMatch } from "react-router";
 import { useT } from "../i18n/LanguageProvider.tsx";
 import { BUTTON } from "../styles/recipes.ts";
+import { BrandMark } from "./BrandMark.tsx";
 import { LocationBanner } from "./LocationBanner.tsx";
 import { Preferences } from "./Preferences.tsx";
 import { Sidebar } from "./Sidebar.tsx";
@@ -28,7 +29,7 @@ export function AppShell({ children, hasNav }: Props) {
       <div className="flex min-h-dvh flex-col">
         <header className={TOPBAR}>
           <Link to="/" className={LOGO}>
-            <MapIcon size={20} strokeWidth={1.75} aria-hidden="true" className="text-primary" />
+            <BrandMark />
             {t("app.name")}
           </Link>
           <div className="ml-auto">
@@ -73,7 +74,7 @@ export function AppShell({ children, hasNav }: Props) {
             <Menu size={20} strokeWidth={1.75} />
           </button>
           <Link to="/" className={LOGO}>
-            <MapIcon size={20} strokeWidth={1.75} aria-hidden="true" className="text-primary" />
+            <BrandMark />
             {t("app.name")}
           </Link>
           <LocationBanner className="ml-auto" />

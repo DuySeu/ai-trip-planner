@@ -1,4 +1,4 @@
-# UI design guide - AI Trip Planner
+# UI design guide - Roamly
 
 **This file is the design guide for this project. Read it fully before writing or changing any UI.**
 
@@ -41,6 +41,7 @@ Full values, both modes, live in `frontend/index.css` - do not retype them.
 | `--destructive` | delete, failed job, form error |
 | `--warning` | over budget, estimate badge, typical weather, quota message |
 | `--warning-foreground` | text on warning |
+| `--brand` | the yellow needle of the logo (`BrandMark`), nothing else |
 | `--border` | hairlines, dividers |
 | `--input` | form control border |
 | `--ring` | focus indicator |
@@ -142,7 +143,7 @@ ChatPage (main area only, edge to edge, no padding, no card):
 
 Sidebar, top to bottom:
 
-- Logo, links to `/`.
+- Logo, links to `/`: `BrandMark` (the compass of `public/favicon.svg`, 20px) and the app name.
 - **Get ideas**: the one primary button, full width, links to `/chat` and always starts an empty chat. There is no separate "New chat" or "New trip" button in the sidebar; a trip is started from the "New trip" button on HomePage or from a suggestion card.
 - **My trips**: a nav row, `--accent` fill when active. It is the only nav row; the dashboard is opened from the footer's settings menu.
 - **Conversations**: a 12px `--muted-foreground` label, then the visitor's conversations newest first, each a row with no icon: the title (16px 500) on one line, truncated with an ellipsis, min 44px; the open one has `--accent` fill. On hover (always on touch screens) a 36px `ellipsis-vertical` icon button at the right of the row (hovering it, or having its menu open, keeps the whole row in its `--accent` hover fill) opens a raised menu (padding `--space-1`, 32px items) to the right of the button with top edges aligned (4px gap), flipping to the button's left when the viewport has no room on the right. The menu starts with the update time "HH:MM DD/MM/YYYY" (12px `--muted-foreground`, Vietnam time) above a `--border` rule, then Rename (opens the confirm dialog with a "Conversation name" field prefilled and selected; Enter or "Save name", a primary button, saves; empty disables saving) and Delete (in `--destructive`, asks through the confirm dialog). Only this list scrolls. No tabs.
@@ -223,7 +224,7 @@ Written in tokens and states. The shared ones (button, card, badge, banner, fiel
 | Skeleton | `--muted` | `--radius` | matches the block it replaces | no shimmer; static fill |
 
 - **Focus is visible on every interactive element** - 2px `--ring` at 2px offset (set once in the base layer of `frontend/index.css`).
-- Icons from Lucide only, 20px in rows and buttons, 16px inside chips and badges, 1.75px stroke. Category icons: transport `bus` / `plane` / `train-front` / `car` by mode, accommodation `bed-double`, food `utensils`, shopping `shopping-bag`, service `ticket`, sightseeing `camera`. Never emoji as an icon.
+- Icons from Lucide only (the one exception is the logo, `BrandMark` in `src/layout`, drawn with `--primary` and `--brand`), 20px in rows and buttons, 16px inside chips and badges, 1.75px stroke. Category icons: transport `bus` / `plane` / `train-front` / `car` by mode, accommodation `bed-double`, food `utensils`, shopping `shopping-bag`, service `ticket`, sightseeing `camera`. Never emoji as an icon.
 - Money is formatted with `Intl.NumberFormat` in the UI locale (`en` or `vi`) and the price's own currency; code never converts a `source` price for display except the `≈` VND line.
 - **Tailwind wiring:** the custom properties in `frontend/index.css` are registered with Tailwind v4 in its `@theme inline` block (colours, radius, shadows, motion); a new token needs a line there before a utility can use it.
 
